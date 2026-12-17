@@ -1,6 +1,7 @@
 """Settings problems switch the catcher off with one warning, and never stop the app."""
 
 import logging
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -113,3 +114,26 @@ def test_log_handler_level_is_error() -> None:
     from omni_error_catcher.log_handler import CatcherHandler
 
     assert CatcherHandler().level == logging.ERROR
+
+
+def test_settings_that_fail_oddly_are_contained(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def explode(_env: object) -> None:
+        raise OSError("Jane Testpatient")
+
+    monkeypatch.setattr("omni_error_catcher.startup.load_config", explode)
+    start(SimpleNamespace())
+    assert not capture.is_active()
+    assert own_warnings(caplog) == ["Omni error catcher is off: it could not start."]
+
+
+def test_broken_package_never_stops_django_booting(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """As if the shipped contract files were missing or corrupt."""
+    from django.apps import apps
+
+    monkeypatch.setitem(sys.modules, "omni_error_catcher.startup", None)
+    apps.get_app_config("omni_error_catcher").ready()
+    assert own_warnings(caplog) == ["Omni error catcher is off: it could not start."]

@@ -31,6 +31,9 @@ def start(settings: Any) -> None:
     except ConfigError as error:
         logger.warning("Omni error catcher is off: %s.", error)
         return
+    except Exception:  # noqa: BLE001 - never stop the app starting
+        logger.warning("Omni error catcher is off: it could not start.")
+        return
     if config is None:
         return
     try:
