@@ -1,0 +1,50 @@
+from pathlib import Path
+
+import pytest
+
+from omni_error_catcher.paths import Roots, find_roots, locate
+
+ROOTS = Roots(
+    project=("/srv/app",),
+    libraries=("/srv/app/.venv/lib/python3.12/site-packages", "/usr/lib/python3.12"),
+    virtualenv=("/srv/app/.venv",),
+)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/srv/app/billing/views.py", ("billing/views.py", True)),
+        ("/srv/app/./billing/../billing/views.py", ("billing/views.py", True)),
+        ("/srv/app/.venv/lib/python3.12/site-packages/django/x.py", ("django/x.py", False)),
+        ("/usr/lib/python3.12/json/decoder.py", ("json/decoder.py", False)),
+        ("/srv/app/.venv/bin/celery", (".venv/bin/celery", False)),
+        ("/srv/app/old/site-packages/lib.py", ("old/site-packages/lib.py", False)),
+        ("/srv/app2/billing/views.py", (None, False)),
+        ("/srv/app/../../home/jane/x.py", (None, False)),
+        ("/srv/app", (None, False)),
+        ("<string>", (None, False)),
+        ("<frozen importlib._bootstrap>", (None, False)),
+        ("billing/views.py", (None, False)),
+        ("", (None, False)),
+    ],
+)
+def test_strips_the_longest_root(path: str, expected: tuple[str | None, bool]) -> None:
+    assert locate(path, ROOTS) == expected
+
+
+def test_finds_this_interpreter_and_symlinked_projects(tmp_path: Path) -> None:
+    real = tmp_path / "releases" / "7"
+    real.mkdir(parents=True)
+    link = tmp_path / "current"
+    link.symlink_to(real)
+    roots = find_roots(str(link))
+    assert locate(f"{link}/billing/views.py", roots) == ("billing/views.py", True)
+    assert locate(f"{real}/billing/views.py", roots) == ("billing/views.py", True)
+    assert locate(pytest.__file__, roots) == ("pytest/__init__.py", False)
+    assert locate(__import__("json").__file__, roots) == ("json/__init__.py", False)
+
+
+@pytest.mark.parametrize("root", [None, "/", "/home/jane", "relative"])
+def test_unusable_project_root_gives_no_project(root: str | None) -> None:
+    assert find_roots(root).project == ()
