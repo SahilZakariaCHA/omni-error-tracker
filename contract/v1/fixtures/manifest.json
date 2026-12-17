@@ -1,0 +1,1273 @@
+{
+  "default_key": {
+    "app": "sample-app",
+    "environment": "production"
+  },
+  "payloads": [
+    {
+      "file": "good/request.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Typical request error with event_id and a null task"
+    },
+    {
+      "file": "good/no_optional_fields.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "event_id and task may both be absent"
+    },
+    {
+      "file": "good/celery_task.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Celery error: task is set and route is null"
+    },
+    {
+      "file": "good/unknown_task.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Placeholder already set by the catcher, so it is not counted as scrubbed"
+    },
+    {
+      "file": "good/redacted_by_catcher.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Placeholders already set by the catcher, so they are not counted as scrubbed"
+    },
+    {
+      "file": "good/regex_route.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Route built from a regex with a named and an unnamed group"
+    },
+    {
+      "file": "good/root_route.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Site root"
+    },
+    {
+      "file": "good/no_frames.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Empty stack is valid"
+    },
+    {
+      "file": "good/no_in_app_frames.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Library-only stack"
+    },
+    {
+      "file": "good/special_functions.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Function names Python generates itself"
+    },
+    {
+      "file": "good/locals_class.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Exception class defined inside a function"
+    },
+    {
+      "file": "good/app_paths_named_home_and_users.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Ordinary Django paths that resemble home folders: never rejected or scrubbed"
+    },
+    {
+      "file": "good/date_stamped_migration.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Django's date-stamped migration names must survive scrubbing"
+    },
+    {
+      "file": "good/null_line.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Line number is unknown"
+    },
+    {
+      "file": "good/javascript_frames.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Names and paths a JavaScript catcher will send later"
+    },
+    {
+      "file": "good/staging_same_event_id.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Same event_id as request.json, sent from another environment",
+      "key": {
+        "app": "sample-app",
+        "environment": "staging"
+      }
+    },
+    {
+      "file": "good/other_app_same_event_id.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Same event_id as request.json, sent from another app",
+      "key": {
+        "app": "sample-app-two",
+        "environment": "production"
+      }
+    },
+    {
+      "file": "good/largest_valid.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Every field at its maximum, as compact JSON",
+      "key": {
+        "app": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "environment": "development"
+      }
+    },
+    {
+      "file": "bad/missing_app.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required field app is missing"
+    },
+    {
+      "file": "bad/missing_environment.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required field environment is missing"
+    },
+    {
+      "file": "bad/missing_error_type.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required field error_type is missing"
+    },
+    {
+      "file": "bad/missing_route.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required field route is missing"
+    },
+    {
+      "file": "bad/missing_timestamp.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required field timestamp is missing"
+    },
+    {
+      "file": "bad/missing_frames.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required field frames is missing"
+    },
+    {
+      "file": "bad/missing_frame_file.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required frame field file is missing"
+    },
+    {
+      "file": "bad/missing_frame_function.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required frame field function is missing"
+    },
+    {
+      "file": "bad/missing_frame_line.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required frame field line is missing"
+    },
+    {
+      "file": "bad/missing_frame_in_app.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Required frame field in_app is missing"
+    },
+    {
+      "file": "bad/not_an_object.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Top level is a list"
+    },
+    {
+      "file": "bad/wrong_type_error_type.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "error_type is a number"
+    },
+    {
+      "file": "bad/wrong_type_line.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "line is a string"
+    },
+    {
+      "file": "bad/wrong_type_in_app.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "in_app is a number"
+    },
+    {
+      "file": "bad/wrong_type_frames.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "frames is an object"
+    },
+    {
+      "file": "bad/unknown_environment.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Not an allowed environment"
+    },
+    {
+      "file": "bad/unknown_field.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Unknown field at the top level"
+    },
+    {
+      "file": "bad/unknown_frame_field.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Unknown field inside a frame"
+    },
+    {
+      "file": "bad/scrubbed_sent_by_client.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "scrubbed is set by the receiver and may not be sent"
+    },
+    {
+      "file": "bad/event_id_null.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "event_id must be absent, not null"
+    },
+    {
+      "file": "bad/event_id_uppercase.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Must be lowercase so duplicates compare equal"
+    },
+    {
+      "file": "bad/event_id_uuid1.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "UUIDv1 reveals a machine address and time"
+    },
+    {
+      "file": "bad/event_id_not_uuid.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Not a UUID"
+    },
+    {
+      "file": "bad/task_with_spaces.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "task contains a space"
+    },
+    {
+      "file": "bad/task_with_arguments.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "task contains arguments"
+    },
+    {
+      "file": "bad/route_with_converter.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Converter not dropped"
+    },
+    {
+      "file": "bad/route_without_slash.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "No leading slash"
+    },
+    {
+      "file": "bad/time_with_offset.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Python's isoformat() ending instead of Z"
+    },
+    {
+      "file": "bad/time_without_milliseconds.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Milliseconds are missing"
+    },
+    {
+      "file": "bad/too_many_frames.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "51 frames"
+    },
+    {
+      "file": "bad/nesting_at_limit.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "32 levels is allowed by the parser, so the unknown field is what fails"
+    },
+    {
+      "file": "bad/error_type_trailing_newline.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "A bare $ in Python would accept this"
+    },
+    {
+      "file": "bad/file_absolute.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Absolute path"
+    },
+    {
+      "file": "bad/file_windows.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Windows path"
+    },
+    {
+      "file": "bad/file_drive_letter.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Drive letter with forward slashes"
+    },
+    {
+      "file": "bad/file_tilde.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Home shortcut"
+    },
+    {
+      "file": "bad/file_parent.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Parent folder"
+    },
+    {
+      "file": "bad/file_inner_parent.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Parent folder inside the path"
+    },
+    {
+      "file": "bad/file_dot_venv.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Virtualenv folder was not stripped"
+    },
+    {
+      "file": "bad/file_site_packages.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Import root was not stripped"
+    },
+    {
+      "file": "bad/file_trailing_newline.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "A bare $ in Python would accept this"
+    },
+    {
+      "file": "bad/time_impossible_date.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": true,
+      "caught_by": "date_check",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "30 February passes the pattern, so the receiver must check the date"
+    },
+    {
+      "file": "bad/duplicate_key.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Parsers disagree on which duplicate wins"
+    },
+    {
+      "file": "bad/nan.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Python accepts NaN by default, but it is not JSON"
+    },
+    {
+      "file": "bad/line_with_decimal_point.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "JSON Schema counts 88.0 as an integer, so the parser must reject it"
+    },
+    {
+      "file": "bad/nesting_over_limit.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "33 levels is one too many"
+    },
+    {
+      "file": "bad/truncated_json.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Body was cut off"
+    },
+    {
+      "file": "bad/invalid_utf8.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Not UTF-8"
+    },
+    {
+      "file": "bad/utf8_bom.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Byte order mark before the JSON"
+    },
+    {
+      "file": "bad/empty.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Empty body"
+    },
+    {
+      "file": "bad/deep_nesting.json",
+      "status": 400,
+      "code": "invalid_json",
+      "schema_valid": null,
+      "caught_by": "parser",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Nesting that can exhaust a recursive parser"
+    },
+    {
+      "file": "oversized/at_limit.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Exactly the byte limit, padded with spaces"
+    },
+    {
+      "file": "oversized/one_byte_over.json",
+      "status": 413,
+      "code": "report_too_large",
+      "schema_valid": true,
+      "caught_by": "size_limit",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "One byte over the limit, otherwise valid"
+    },
+    {
+      "file": "fake_phi/receiver/message.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Error text added to a report"
+    },
+    {
+      "file": "fake_phi/receiver/frame_locals.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Local variables added to a frame"
+    },
+    {
+      "file": "fake_phi/receiver/request_body.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Request body"
+    },
+    {
+      "file": "fake_phi/receiver/headers.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Request headers"
+    },
+    {
+      "file": "fake_phi/receiver/cookies.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Cookies"
+    },
+    {
+      "file": "fake_phi/receiver/user.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "User details"
+    },
+    {
+      "file": "fake_phi/receiver/name_as_field_name.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "A name used as a field name: responses and logs must not repeat it"
+    },
+    {
+      "file": "fake_phi/receiver/error_type_with_message.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Message joined to the error type"
+    },
+    {
+      "file": "fake_phi/receiver/task_with_name_argument.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Task arguments joined to the task name"
+    },
+    {
+      "file": "fake_phi/receiver/event_id_record_number.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Record number used as the event ID"
+    },
+    {
+      "file": "fake_phi/receiver/route_numeric_id.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Numeric ID in a real URL instead of a pattern"
+    },
+    {
+      "file": "fake_phi/receiver/route_ssn.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "SSN in a real URL instead of a pattern"
+    },
+    {
+      "file": "fake_phi/receiver/route_birth_date.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Birth date in a real URL instead of a pattern"
+    },
+    {
+      "file": "fake_phi/receiver/route_query_string.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Query string in a real URL instead of a pattern"
+    },
+    {
+      "file": "fake_phi/receiver/route_email.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Email address in a real URL instead of a pattern"
+    },
+    {
+      "file": "fake_phi/receiver/file_username_absolute.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Username in a file path"
+    },
+    {
+      "file": "fake_phi/receiver/file_username_windows.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Username in a file path"
+    },
+    {
+      "file": "fake_phi/receiver/file_username_users_folder.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Username in a file path"
+    },
+    {
+      "file": "fake_phi/receiver/file_username_tilde.json",
+      "status": 400,
+      "code": "invalid_report",
+      "schema_valid": false,
+      "caught_by": "schema",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "Username in a file path"
+    },
+    {
+      "file": "fake_phi/receiver/app_is_a_name.json",
+      "status": 400,
+      "code": "app_mismatch",
+      "schema_valid": true,
+      "caught_by": "key_check",
+      "after_scrub": null,
+      "scrubbed": null,
+      "known_gap": false,
+      "purpose": "A name looks like a valid app, so only the key check stops it"
+    },
+    {
+      "file": "fake_phi/receiver/task_ssn.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/task": "UnknownTask"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "SSN in a dynamically built task name"
+    },
+    {
+      "file": "fake_phi/receiver/error_type_ssn.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/error_type": "UnknownError"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "SSN in a dynamically built class name"
+    },
+    {
+      "file": "fake_phi/receiver/file_home_folder.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/file": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Username left after only the leading slash was stripped"
+    },
+    {
+      "file": "fake_phi/receiver/route_record_number.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/route": null
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Record number containing letters"
+    },
+    {
+      "file": "fake_phi/receiver/route_uuid.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/route": null
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Patient UUID in a real URL"
+    },
+    {
+      "file": "fake_phi/receiver/route_prefixed_birth_date.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/route": null
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Birth date behind a letter prefix"
+    },
+    {
+      "file": "fake_phi/receiver/function_ssn.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/function": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "SSN written with underscores"
+    },
+    {
+      "file": "fake_phi/receiver/file_phone.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/file": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Phone number in a filename"
+    },
+    {
+      "file": "fake_phi/receiver/file_ssn_in_folders.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/file": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "SSN split across folders"
+    },
+    {
+      "file": "fake_phi/receiver/file_birth_date_in_folders.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/file": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Birth date split across folders"
+    },
+    {
+      "file": "fake_phi/receiver/file_phone_with_brackets.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/file": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Phone number with brackets"
+    },
+    {
+      "file": "fake_phi/receiver/file_email.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/file": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Email address as a folder"
+    },
+    {
+      "file": "fake_phi/receiver/file_wsl_home_folder.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/file": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Windows home under WSL"
+    },
+    {
+      "file": "fake_phi/receiver/file_usr_home_folder.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/frames/0/file": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Home folder under /usr"
+    },
+    {
+      "file": "fake_phi/receiver/several_fields.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "scrubber",
+      "after_scrub": {
+        "/route": null,
+        "/frames/0/file": "<redacted>",
+        "/frames/0/function": "<redacted>"
+      },
+      "scrubbed": true,
+      "known_gap": false,
+      "purpose": "Several hits in one report add only 1 to the app's count"
+    },
+    {
+      "file": "fake_phi/receiver/gap_route_name.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "catcher_only",
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": true,
+      "purpose": "KNOWN GAP, not protection: a name in a real URL. Prevented only because the catcher never reads the URL"
+    },
+    {
+      "file": "fake_phi/receiver/gap_function_name.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "nothing",
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": true,
+      "purpose": "KNOWN GAP, not protection: a name in a code identifier can't be detected reliably. Reviewed in step 9"
+    },
+    {
+      "file": "fake_phi/receiver/gap_error_type_name.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "nothing",
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": true,
+      "purpose": "KNOWN GAP, not protection: a name in a code identifier can't be detected reliably. Reviewed in step 9"
+    },
+    {
+      "file": "fake_phi/receiver/gap_file_name.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "nothing",
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": true,
+      "purpose": "KNOWN GAP, not protection: a name in a code identifier can't be detected reliably. Reviewed in step 9"
+    },
+    {
+      "file": "fake_phi/receiver/gap_task_name.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": "nothing",
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": true,
+      "purpose": "KNOWN GAP, not protection: a name in a code identifier can't be detected reliably. Reviewed in step 9"
+    }
+  ]
+}

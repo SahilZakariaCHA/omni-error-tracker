@@ -1,0 +1,1237 @@
+{
+  "vectors": [
+    {
+      "name": "base",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_lines",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 188,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 141,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 119,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 107,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 297,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_route_and_time",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/reports/<id>/",
+        "timestamp": "2026-03-01T00:00:00.000Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_environment",
+      "report": {
+        "app": "sample-app",
+        "environment": "staging",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_app",
+      "report": {
+        "app": "sample-app-two",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_library_frames",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "json/decoder.py",
+                "function": "decode",
+                "line": 344,
+                "in_app": false
+              },
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/exception.py",
+                "function": "inner",
+                "line": 55,
+                "in_app": false
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_fourth_frame",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/asgi.py",
+                "function": "handle",
+                "line": 3,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "recursion_5",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 5,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              }
+            ]
+          },
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "recursion_500",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 500,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              }
+            ]
+          },
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "recursion_500_truncated",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 48,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              }
+            ]
+          },
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_event_id",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "a81d4f7c-02be-4c35-9f16-6b5e7d8c9a01",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "no_event_id",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "task_set",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": "billing.tasks.send_invoice",
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_task",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": "reports.tasks.build_summary",
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "no_task",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:e6f88c07e8d9957eb9cabccf6021ef60bc8368254baaa2f97b9598421a74d401"
+    },
+    {
+      "name": "other_error_type",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "KeyError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"KeyError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:56a5e868966c113ef2cceef1e2045ae6c48cdc951ca45327220e196f33fda61f"
+    },
+    {
+      "name": "other_crash_function",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "apply_discount",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"apply_discount\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:3257b0196a68b68e59f4061a508bc0204fae87afbe41be2bf9869e695583e5a0"
+    },
+    {
+      "name": "other_crash_file",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/totals.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/totals.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:982ce500f2c119ff82e895e6e91db8a748b1c986bb9733f5f8e02701ed000452"
+    },
+    {
+      "name": "swapped_top_two",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": true
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": true
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/views.py\",\"invoice_detail\"],[\"billing/services.py\",\"calculate_total\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:b1a940fca5965ef052e99a37393315da96fb08481a5a44f13b20d2d921ba9982"
+    },
+    {
+      "name": "library_only",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": false
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": false
+              },
+              {
+                "file": "billing/middleware.py",
+                "function": "__call__",
+                "line": 19,
+                "in_app": false
+              },
+              {
+                "file": "billing/wsgi.py",
+                "function": "application",
+                "line": 7,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"all\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"],[\"billing/middleware.py\",\"__call__\"]]]",
+      "fingerprint": "v1:751bae5ae5c1cfc6583422959fff4f52bfbfc83b37e29e33e5090dddc78e3ddb"
+    },
+    {
+      "name": "one_frame",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"]]]",
+      "fingerprint": "v1:fc182795d0c616916aaeee2fe7850012ebb012460bd554af88cdad7b966daaa2"
+    },
+    {
+      "name": "two_frames",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": [
+          {
+            "repeat": 1,
+            "frames": [
+              {
+                "file": "billing/services.py",
+                "function": "calculate_total",
+                "line": 88,
+                "in_app": true
+              },
+              {
+                "file": "billing/views.py",
+                "function": "invoice_detail",
+                "line": 41,
+                "in_app": true
+              },
+              {
+                "file": "django/core/handlers/base.py",
+                "function": "_get_response",
+                "line": 197,
+                "in_app": false
+              }
+            ]
+          }
+        ]
+      },
+      "hash_input": "[\"in_app\",\"ValueError\",[[\"billing/services.py\",\"calculate_total\"],[\"billing/views.py\",\"invoice_detail\"]]]",
+      "fingerprint": "v1:d2a79997c5de4ab3dae4269ba5af2b06aa8418307c06fcfdeea9795088125760"
+    },
+    {
+      "name": "no_frames",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/invoices/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": []
+      },
+      "hash_input": "[\"none\",\"ValueError\",[]]",
+      "fingerprint": "v1:0392889ee7ecbac8a4f3ae0db295e13c50e0f1c63035d8067f999c46b0f011ba"
+    },
+    {
+      "name": "no_frames_other_route",
+      "report": {
+        "app": "sample-app",
+        "environment": "production",
+        "error_type": "ValueError",
+        "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+        "task": null,
+        "route": "/reports/<id>/",
+        "timestamp": "2026-01-15T09:30:00.125Z",
+        "frame_runs": []
+      },
+      "hash_input": "[\"none\",\"ValueError\",[]]",
+      "fingerprint": "v1:0392889ee7ecbac8a4f3ae0db295e13c50e0f1c63035d8067f999c46b0f011ba"
+    }
+  ],
+  "pairs": [
+    {
+      "a": "base",
+      "b": "other_lines",
+      "expect": "match",
+      "purpose": "Line numbers shift between releases"
+    },
+    {
+      "a": "base",
+      "b": "other_route_and_time",
+      "expect": "match",
+      "purpose": "Route and time are not hashed"
+    },
+    {
+      "a": "base",
+      "b": "other_environment",
+      "expect": "match",
+      "purpose": "Issues separate environments, not the hash"
+    },
+    {
+      "a": "base",
+      "b": "other_app",
+      "expect": "match",
+      "purpose": "Issues separate apps, not the hash"
+    },
+    {
+      "a": "base",
+      "b": "other_library_frames",
+      "expect": "match",
+      "purpose": "Library frames are ignored"
+    },
+    {
+      "a": "base",
+      "b": "other_fourth_frame",
+      "expect": "match",
+      "purpose": "Only the top 3 in-app frames count"
+    },
+    {
+      "a": "recursion_5",
+      "b": "recursion_500",
+      "expect": "match",
+      "purpose": "Recursion depth is ignored"
+    },
+    {
+      "a": "recursion_500",
+      "b": "recursion_500_truncated",
+      "expect": "match",
+      "purpose": "Truncation changes nothing"
+    },
+    {
+      "a": "base",
+      "b": "other_event_id",
+      "expect": "match",
+      "purpose": "event_id is not hashed"
+    },
+    {
+      "a": "base",
+      "b": "no_event_id",
+      "expect": "match",
+      "purpose": "An absent event_id changes nothing"
+    },
+    {
+      "a": "base",
+      "b": "task_set",
+      "expect": "match",
+      "purpose": "task is not hashed"
+    },
+    {
+      "a": "task_set",
+      "b": "other_task",
+      "expect": "match",
+      "purpose": "The same failure in two tasks is one issue"
+    },
+    {
+      "a": "base",
+      "b": "no_task",
+      "expect": "match",
+      "purpose": "An absent task changes nothing"
+    },
+    {
+      "a": "no_frames",
+      "b": "no_frames_other_route",
+      "expect": "match",
+      "purpose": "No frames: error type only"
+    },
+    {
+      "a": "base",
+      "b": "other_error_type",
+      "expect": "differ",
+      "purpose": "Error type is hashed"
+    },
+    {
+      "a": "base",
+      "b": "other_crash_function",
+      "expect": "differ",
+      "purpose": "Crash function is hashed"
+    },
+    {
+      "a": "base",
+      "b": "other_crash_file",
+      "expect": "differ",
+      "purpose": "Crash file is hashed"
+    },
+    {
+      "a": "base",
+      "b": "swapped_top_two",
+      "expect": "differ",
+      "purpose": "Order matters"
+    },
+    {
+      "a": "base",
+      "b": "library_only",
+      "expect": "differ",
+      "purpose": "The mode is hashed"
+    },
+    {
+      "a": "one_frame",
+      "b": "two_frames",
+      "expect": "differ",
+      "purpose": "Missing frames are not padded"
+    },
+    {
+      "a": "base",
+      "b": "no_frames",
+      "expect": "differ",
+      "purpose": "An empty stack is its own group"
+    }
+  ]
+}

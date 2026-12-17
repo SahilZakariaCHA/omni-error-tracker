@@ -1,0 +1,47 @@
+{
+  "app": "sample-app",
+  "environment": "production",
+  "error_type": "ValueError",
+  "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+  "task": null,
+  "route": "/invoices/<id>/",
+  "timestamp": "2026-01-15T09:30:00.125Z",
+  "frames": [
+    {
+      "file": "billing/rules.py",
+      "function": "<lambda>",
+      "line": 1,
+      "in_app": true
+    },
+    {
+      "file": "billing/rules.py",
+      "function": "<module>",
+      "line": 2,
+      "in_app": true
+    },
+    {
+      "file": "billing/rules.py",
+      "function": "<listcomp>",
+      "line": 3,
+      "in_app": true
+    },
+    {
+      "file": "billing/rules.py",
+      "function": "<dictcomp>",
+      "line": 4,
+      "in_app": true
+    },
+    {
+      "file": "billing/rules.py",
+      "function": "<setcomp>",
+      "line": 5,
+      "in_app": true
+    },
+    {
+      "file": "billing/rules.py",
+      "function": "<genexpr>",
+      "line": 6,
+      "in_app": true
+    }
+  ]
+}

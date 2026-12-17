@@ -1,0 +1,29 @@
+{
+  "app": "sample-app",
+  "environment": "production",
+  "error_type": "ValueError",
+  "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+  "task": null,
+  "route": "/reports/<year>/<var>/",
+  "timestamp": "2026-01-15T09:30:00.125Z",
+  "frames": [
+    {
+      "file": "billing/services.py",
+      "function": "calculate_total",
+      "line": 88,
+      "in_app": true
+    },
+    {
+      "file": "billing/views.py",
+      "function": "invoice_detail",
+      "line": 41,
+      "in_app": true
+    },
+    {
+      "file": "django/core/handlers/base.py",
+      "function": "_get_response",
+      "line": 197,
+      "in_app": false
+    }
+  ]
+}

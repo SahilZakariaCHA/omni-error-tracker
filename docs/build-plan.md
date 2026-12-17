@@ -19,10 +19,11 @@
 - Two pilot apps. Suggested: Data Crunch and Smart Route (only ones with a live Sentry DSN today).
 
 ## Step 1. Report contract (v1)
-- Allowed JSON fields: app, environment, error type, route pattern, timestamp, stack frames (file, function, line, in_app).
+- Allowed JSON fields: app, environment, error type, route pattern, timestamp, stack frames (file, function, line, in_app). Optional: event_id (random UUIDv4, drops duplicate retries) and task (Celery task name).
 - Never allowed: error messages, local variables, request bodies, headers, cookies, real URLs, user details.
-- Size limits, app key header name, response codes: 202 accepted, 400 bad report, 401 bad key, 413 too big, 429 slow down.
-- Fingerprint (computed by receiver): error type + top in-app frames.
+- Size limits, app key header name, response codes: 202 accepted, 400 bad report, 401 bad key, 413 too big, 429 slow down, 503 database unavailable.
+- Fingerprint (computed by receiver): error type + top 3 in-app frames, without line numbers.
+- Full contract: contract/README.md.
 - Testing: sample reports (good, bad, oversized, fake PHI) used later by both catcher and receiver tests.
 
 ## Step 2. Error catcher module (Python package, installed in each Django app)
@@ -36,6 +37,7 @@
 
 ## Step 3. Database schema
 - Tables: apps, issues, events, issue_hourly_counts, alert_rules, alert_log, audit_log.
+- From the contract: unique (app, event_id) on events, a scrubbed flag on events, and a scrubbed_count per app that cleanup never reduces.
 - Testing: migrations run forward and back; constraints block bad data (e.g. an event with no issue is rejected).
 
 ## Step 4. Receiver
