@@ -1,8 +1,20 @@
 from collections.abc import Iterator
 from pathlib import Path
 
+import django
 import pytest
+from django.conf import settings
 from mock_receiver import MockReceiver, make_certificate
+
+settings.configure(
+    DEBUG=False,
+    SECRET_KEY="fake-secret-for-tests",
+    ALLOWED_HOSTS=["testserver"],
+    ROOT_URLCONF="django_site",
+    INSTALLED_APPS=["omni_error_catcher"],
+    MIDDLEWARE=["omni_error_catcher.middleware.route_middleware", "django_site.case_middleware"],
+)
+django.setup()
 
 
 @pytest.fixture(scope="session")
