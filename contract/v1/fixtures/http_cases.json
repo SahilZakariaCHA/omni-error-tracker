@@ -1,0 +1,702 @@
+{
+  "keys": {
+    "valid": {
+      "app": "sample-app",
+      "environment": "production"
+    },
+    "valid_staging": {
+      "app": "sample-app",
+      "environment": "staging"
+    },
+    "valid_other_app": {
+      "app": "sample-app-two",
+      "environment": "production"
+    }
+  },
+  "rejected_key_states": [
+    "missing",
+    "malformed",
+    "unknown",
+    "revoked",
+    "over_limit"
+  ],
+  "defaults": {
+    "request_headers": {
+      "Content-Type": "application/json"
+    },
+    "content_length": "correct",
+    "database": "up"
+  },
+  "cases": [
+    {
+      "name": "missing key",
+      "requests": [
+        {
+          "key": "missing",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 401,
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    {
+      "name": "malformed key",
+      "requests": [
+        {
+          "key": "malformed",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 401,
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown key",
+      "requests": [
+        {
+          "key": "unknown",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 401,
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoked key",
+      "requests": [
+        {
+          "key": "revoked",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 401,
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bad key wins over an oversized body",
+      "requests": [
+        {
+          "key": "unknown",
+          "payload": "oversized/one_byte_over.json",
+          "expect": {
+            "status": 401,
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bad key wins over bad JSON",
+      "requests": [
+        {
+          "key": "missing",
+          "payload": "bad/truncated_json.json",
+          "expect": {
+            "status": 401,
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rate limit",
+      "requests": [
+        {
+          "key": "over_limit",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 429,
+            "code": "rate_limited",
+            "headers": [
+              "Retry-After"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "rate limit wins over an oversized body",
+      "requests": [
+        {
+          "key": "over_limit",
+          "payload": "oversized/one_byte_over.json",
+          "expect": {
+            "status": 429,
+            "code": "rate_limited",
+            "headers": [
+              "Retry-After"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "key for another app",
+      "requests": [
+        {
+          "key": "valid_other_app",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 400,
+            "code": "app_mismatch"
+          }
+        }
+      ]
+    },
+    {
+      "name": "key for another environment",
+      "requests": [
+        {
+          "key": "valid_staging",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 400,
+            "code": "app_mismatch"
+          }
+        }
+      ]
+    },
+    {
+      "name": "missing Content-Length",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "content_length": "missing",
+          "expect": {
+            "status": 400,
+            "code": "bad_request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "invalid Content-Length",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "content_length": "invalid",
+          "expect": {
+            "status": 400,
+            "code": "bad_request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "chunked Content-Length",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "content_length": "chunked",
+          "expect": {
+            "status": 400,
+            "code": "bad_request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "body at the limit",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "oversized/at_limit.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "body one byte over the limit",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "oversized/one_byte_over.json",
+          "expect": {
+            "status": 413,
+            "code": "report_too_large"
+          }
+        }
+      ]
+    },
+    {
+      "name": "size wins over content type",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "oversized/one_byte_over.json",
+          "request_headers": {
+            "Content-Type": "text/plain"
+          },
+          "expect": {
+            "status": 413,
+            "code": "report_too_large"
+          }
+        }
+      ]
+    },
+    {
+      "name": "UTF-8 charset is allowed",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "request_headers": {
+            "Content-Type": "application/json; charset=utf-8"
+          },
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "other charset",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "request_headers": {
+            "Content-Type": "application/json; charset=latin-1"
+          },
+          "expect": {
+            "status": 400,
+            "code": "bad_request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "wrong content type",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "request_headers": {
+            "Content-Type": "text/plain"
+          },
+          "expect": {
+            "status": 400,
+            "code": "bad_request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "compressed body",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "request_headers": {
+            "Content-Encoding": "gzip"
+          },
+          "expect": {
+            "status": 400,
+            "code": "bad_request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid report",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "bad JSON",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "bad/truncated_json.json",
+          "expect": {
+            "status": 400,
+            "code": "invalid_json"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schema failure",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "bad/unknown_field.json",
+          "expect": {
+            "status": 400,
+            "code": "invalid_report"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schema failure wins over app mismatch",
+      "requests": [
+        {
+          "key": "valid_other_app",
+          "payload": "bad/unknown_environment.json",
+          "expect": {
+            "status": 400,
+            "code": "invalid_report"
+          }
+        }
+      ]
+    },
+    {
+      "name": "impossible date",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "bad/time_impossible_date.json",
+          "expect": {
+            "status": 400,
+            "code": "invalid_report"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown field name is not echoed",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "fake_phi/receiver/name_as_field_name.json",
+          "expect": {
+            "status": 400,
+            "code": "invalid_report"
+          }
+        }
+      ]
+    },
+    {
+      "name": "database unavailable",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "database": "down",
+          "expect": {
+            "status": 503,
+            "code": "unavailable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "missing key needs no database",
+      "requests": [
+        {
+          "key": "missing",
+          "payload": "good/request.json",
+          "database": "down",
+          "expect": {
+            "status": 401,
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    {
+      "name": "malformed key needs no database",
+      "requests": [
+        {
+          "key": "malformed",
+          "payload": "good/request.json",
+          "database": "down",
+          "expect": {
+            "status": 401,
+            "code": "unauthorized"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown key can't be judged without the database",
+      "requests": [
+        {
+          "key": "unknown",
+          "payload": "good/request.json",
+          "database": "down",
+          "expect": {
+            "status": 503,
+            "code": "unavailable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "database outage wins over an invalid report",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "bad/unknown_field.json",
+          "database": "down",
+          "expect": {
+            "status": 503,
+            "code": "unavailable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "retry with the same event_id is stored once",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        },
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 1,
+        "issues": 1,
+        "scrubbed_count": {
+          "sample-app": 0
+        }
+      }
+    },
+    {
+      "name": "retry after a database outage is stored once",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "database": "down",
+          "expect": {
+            "status": 503,
+            "code": "unavailable"
+          }
+        },
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 1,
+        "issues": 1,
+        "scrubbed_count": {
+          "sample-app": 0
+        }
+      }
+    },
+    {
+      "name": "first report wins when a later one differs",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        },
+        {
+          "key": "valid",
+          "payload": "good/other_error_same_event_id.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 1,
+        "issues": 1,
+        "scrubbed_count": {
+          "sample-app": 0
+        }
+      }
+    },
+    {
+      "name": "same event_id from two environments is stored twice",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        },
+        {
+          "key": "valid_staging",
+          "payload": "good/staging_same_event_id.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 2,
+        "issues": 2,
+        "scrubbed_count": {
+          "sample-app": 0
+        }
+      }
+    },
+    {
+      "name": "same event_id from two apps is stored twice",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        },
+        {
+          "key": "valid_other_app",
+          "payload": "good/other_app_same_event_id.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 2,
+        "issues": 2,
+        "scrubbed_count": {
+          "sample-app": 0,
+          "sample-app-two": 0
+        }
+      }
+    },
+    {
+      "name": "without event_id every copy is stored",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/no_optional_fields.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        },
+        {
+          "key": "valid",
+          "payload": "good/no_optional_fields.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 2,
+        "issues": 1,
+        "scrubbed_count": {
+          "sample-app": 0
+        }
+      }
+    },
+    {
+      "name": "several scrubbed fields count once",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "fake_phi/receiver/several_fields.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 1,
+        "issues": 1,
+        "scrubbed_count": {
+          "sample-app": 1
+        }
+      }
+    },
+    {
+      "name": "duplicate of a scrubbed report is not counted again",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "fake_phi/receiver/route_uuid.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        },
+        {
+          "key": "valid",
+          "payload": "fake_phi/receiver/route_uuid.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 1,
+        "issues": 1,
+        "scrubbed_count": {
+          "sample-app": 1
+        }
+      }
+    },
+    {
+      "name": "placeholders already set by the catcher are not counted",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/redacted_by_catcher.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 1,
+        "issues": 1,
+        "scrubbed_count": {
+          "sample-app": 0
+        }
+      }
+    }
+  ]
+}

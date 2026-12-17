@@ -1,0 +1,300 @@
+{
+  "about": "Errors for the step 2 catcher tests to simulate. 'expect' lists report fields; 'file' is the file of the crash frame. A 'traceback' lists frames as Python does, with the raising frame last, and 'expect.frames' is then the whole expected list. No string in 'must_not_appear' may be anywhere in the report, the catcher's own logs or its HTTP request. All data is fake.",
+  "inputs": [
+    {
+      "name": "exception_message_args_and_notes",
+      "simulate": {
+        "exception": {
+          "type": "ValueError",
+          "args": ["No record for Jane Testpatient", "000-12-3456"],
+          "notes": ["Call 202-555-0147"]
+        },
+        "request": { "pattern": "invoices/<int:id>/", "path": "/invoices/81/" },
+        "source_file": "billing/services.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": "/invoices/<id>/",
+        "task": null,
+        "file": "billing/services.py"
+      },
+      "must_not_appear": ["Jane", "Testpatient", "000-12-3456", "202-555-0147"]
+    },
+    {
+      "name": "key_error_on_a_name",
+      "simulate": {
+        "exception": { "type": "KeyError", "args": ["Jane Testpatient"] },
+        "request": { "pattern": "patients/", "path": "/patients/" },
+        "source_file": "records/lookup.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "KeyError",
+        "route": "/patients/",
+        "task": null,
+        "file": "records/lookup.py"
+      },
+      "must_not_appear": ["Jane", "Testpatient"]
+    },
+    {
+      "name": "database_error_quoting_a_row",
+      "simulate": {
+        "exception": {
+          "type": "django.db.utils.IntegrityError",
+          "args": ["duplicate key value: Key (ssn)=(000-12-3456) already exists."]
+        },
+        "request": { "pattern": "patients/new/", "path": "/patients/new/" },
+        "source_file": "records/models.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "django.db.utils.IntegrityError",
+        "route": "/patients/new/",
+        "task": null,
+        "file": "records/models.py"
+      },
+      "must_not_appear": ["000-12-3456", "duplicate key value"]
+    },
+    {
+      "name": "local_variables",
+      "simulate": {
+        "exception": { "type": "TypeError", "args": [] },
+        "locals": { "patient_name": "Jane Testpatient", "dob": "1980-01-01" },
+        "request": { "pattern": "patients/", "path": "/patients/" },
+        "source_file": "records/views.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "TypeError",
+        "route": "/patients/",
+        "task": null,
+        "file": "records/views.py"
+      },
+      "must_not_appear": ["patient_name", "Testpatient", "1980-01-01"]
+    },
+    {
+      "name": "request_body_headers_cookies_and_user",
+      "simulate": {
+        "exception": { "type": "ValueError", "args": [] },
+        "request": {
+          "pattern": "patients/new/",
+          "path": "/patients/new/",
+          "body": { "name": "Jane Testpatient", "phone": "202-555-0147" },
+          "headers": { "X-Forwarded-For": "192.0.2.10", "Authorization": "Bearer fake-token" },
+          "cookies": { "sessionid": "fake-session" },
+          "user": { "email": "jane@example.com" }
+        },
+        "source_file": "records/views.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": "/patients/new/",
+        "task": null,
+        "file": "records/views.py"
+      },
+      "must_not_appear": [
+        "Testpatient", "202-555-0147", "192.0.2.10", "fake-token", "fake-session",
+        "jane@example.com"
+      ]
+    },
+    {
+      "name": "resolved_url_with_query_string",
+      "simulate": {
+        "exception": { "type": "ValueError", "args": [] },
+        "request": {
+          "pattern": "patients/<str:name>/",
+          "path": "/patients/jane-testpatient/",
+          "query": "ssn=000-12-3456"
+        },
+        "source_file": "records/views.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": "/patients/<name>/",
+        "task": null,
+        "file": "records/views.py"
+      },
+      "must_not_appear": ["jane-testpatient", "000-12-3456"]
+    },
+    {
+      "name": "unresolved_url_failing_in_middleware",
+      "simulate": {
+        "exception": { "type": "ValueError", "args": [] },
+        "request": { "pattern": null, "path": "/patients/jane-testpatient/000-12-3456/" },
+        "source_file": "records/middleware.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": null,
+        "task": null,
+        "file": "records/middleware.py"
+      },
+      "must_not_appear": ["jane-testpatient", "000-12-3456"]
+    },
+    {
+      "name": "celery_task_arguments",
+      "simulate": {
+        "exception": { "type": "ValueError", "args": [] },
+        "celery": {
+          "task": "records.tasks.send_reminder",
+          "args": ["Jane Testpatient"],
+          "kwargs": { "phone": "202-555-0147" }
+        },
+        "source_file": "records/tasks.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": null,
+        "task": "records.tasks.send_reminder",
+        "file": "records/tasks.py"
+      },
+      "must_not_appear": ["Jane", "Testpatient", "202-555-0147"]
+    },
+    {
+      "name": "celery_task_name_holding_an_identifier",
+      "simulate": {
+        "exception": { "type": "ValueError", "args": [] },
+        "celery": { "task": "exports.tasks.run_000_12_3456", "args": [], "kwargs": {} },
+        "source_file": "exports/tasks.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": null,
+        "task": "UnknownTask",
+        "file": "exports/tasks.py"
+      },
+      "must_not_appear": ["000_12_3456"]
+    },
+    {
+      "name": "logged_exception_with_message_and_arguments",
+      "simulate": {
+        "exception": { "type": "ValueError", "args": [] },
+        "log": { "message": "Import failed for %s", "args": ["Jane Testpatient"], "exc_info": true },
+        "source_file": "records/imports.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": null,
+        "task": null,
+        "file": "records/imports.py"
+      },
+      "must_not_appear": ["Import failed for", "Testpatient"]
+    },
+    {
+      "name": "logged_error_without_an_exception",
+      "simulate": {
+        "log": { "message": "Import failed for %s", "args": ["Jane Testpatient"], "exc_info": false },
+        "source_file": "records/imports.py"
+      },
+      "expect": { "reported": false },
+      "must_not_appear": ["Import failed for", "Testpatient"]
+    },
+    {
+      "name": "chained_cause",
+      "simulate": {
+        "exception": {
+          "type": "RuntimeError",
+          "args": [],
+          "cause": { "type": "LookupError", "args": ["Jane Testpatient"] }
+        },
+        "request": { "pattern": "patients/", "path": "/patients/" },
+        "source_file": "records/views.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "RuntimeError",
+        "route": "/patients/",
+        "task": null,
+        "file": "records/views.py"
+      },
+      "must_not_appear": ["LookupError", "Testpatient"]
+    },
+    {
+      "name": "project_installed_under_a_home_folder",
+      "simulate": {
+        "exception": { "type": "ValueError", "args": [] },
+        "request": { "pattern": "patients/", "path": "/patients/" },
+        "project_root": "/home/jane.testpatient/app",
+        "source_file": "/home/jane.testpatient/app/records/views.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": "/patients/",
+        "task": null,
+        "file": "records/views.py"
+      },
+      "must_not_appear": ["jane.testpatient", "/home/"]
+    },
+    {
+      "name": "file_outside_every_import_root",
+      "simulate": {
+        "exception": { "type": "ValueError", "args": [] },
+        "request": { "pattern": "patients/", "path": "/patients/" },
+        "project_root": "/srv/app",
+        "source_file": "/home/jane.testpatient/scratch/patch.py"
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "ValueError",
+        "route": "/patients/",
+        "task": null,
+        "file": "<redacted>"
+      },
+      "must_not_appear": ["jane.testpatient", "scratch/patch.py"]
+    },
+    {
+      "name": "full_stack_with_a_virtualenv_inside_the_project",
+      "simulate": {
+        "exception": { "type": "json.decoder.JSONDecodeError", "args": ["Jane Testpatient"] },
+        "request": { "pattern": "imports/", "path": "/imports/" },
+        "project_root": "/home/jane.testpatient/app",
+        "site_packages": "/home/jane.testpatient/app/.venv/lib/python3.12/site-packages",
+        "standard_library": "/usr/lib/python3.12",
+        "traceback": [
+          {
+            "path": "/home/jane.testpatient/app/.venv/lib/python3.12/site-packages/django/core/handlers/base.py",
+            "function": "_get_response",
+            "line": 197
+          },
+          {
+            "path": "/home/jane.testpatient/app/records/views.py",
+            "function": "import_file",
+            "line": 41
+          },
+          {
+            "path": "/home/jane.testpatient/app/records/imports.py",
+            "function": "parse",
+            "line": 12
+          },
+          { "path": "/usr/lib/python3.12/json/decoder.py", "function": "decode", "line": 344 }
+        ]
+      },
+      "expect": {
+        "reported": true,
+        "error_type": "json.decoder.JSONDecodeError",
+        "route": "/imports/",
+        "task": null,
+        "frames": [
+          { "file": "json/decoder.py", "function": "decode", "line": 344, "in_app": false },
+          { "file": "records/imports.py", "function": "parse", "line": 12, "in_app": true },
+          { "file": "records/views.py", "function": "import_file", "line": 41, "in_app": true },
+          {
+            "file": "django/core/handlers/base.py",
+            "function": "_get_response",
+            "line": 197,
+            "in_app": false
+          }
+        ]
+      },
+      "must_not_appear": ["jane.testpatient", "Testpatient", "site-packages", "/usr/lib"]
+    }
+  ]
+}

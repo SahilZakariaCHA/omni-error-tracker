@@ -1,0 +1,413 @@
+{
+  "vectors": [
+    {
+      "name": "at_limit",
+      "input": [
+        {
+          "repeat": 50,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "repeat": 50,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "purpose": "50 frames are left alone"
+    },
+    {
+      "name": "one_function",
+      "input": [
+        {
+          "repeat": 500,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "repeat": 50,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "purpose": "Keep those nearest the crash"
+    },
+    {
+      "name": "recursion_then_callers",
+      "input": [
+        {
+          "repeat": 500,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            }
+          ]
+        },
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "billing/views.py",
+              "function": "invoice_detail",
+              "line": 41,
+              "in_app": true
+            },
+            {
+              "file": "billing/middleware.py",
+              "function": "__call__",
+              "line": 19,
+              "in_app": true
+            },
+            {
+              "file": "billing/wsgi.py",
+              "function": "application",
+              "line": 7,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "repeat": 48,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            }
+          ]
+        },
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "billing/views.py",
+              "function": "invoice_detail",
+              "line": 41,
+              "in_app": true
+            },
+            {
+              "file": "billing/middleware.py",
+              "function": "__call__",
+              "line": 19,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "purpose": "Fingerprint frames past position 50 are kept. The 4th in-app frame is not"
+    },
+    {
+      "name": "in_app_after_library",
+      "input": [
+        {
+          "repeat": 60,
+          "frames": [
+            {
+              "file": "django/core/handlers/base.py",
+              "function": "_get_response",
+              "line": 197,
+              "in_app": false
+            }
+          ]
+        },
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            },
+            {
+              "file": "billing/views.py",
+              "function": "invoice_detail",
+              "line": 41,
+              "in_app": true
+            },
+            {
+              "file": "billing/middleware.py",
+              "function": "__call__",
+              "line": 19,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "repeat": 47,
+          "frames": [
+            {
+              "file": "django/core/handlers/base.py",
+              "function": "_get_response",
+              "line": 197,
+              "in_app": false
+            }
+          ]
+        },
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            },
+            {
+              "file": "billing/views.py",
+              "function": "invoice_detail",
+              "line": 41,
+              "in_app": true
+            },
+            {
+              "file": "billing/middleware.py",
+              "function": "__call__",
+              "line": 19,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "purpose": "In-app frames beyond position 50 are kept"
+    },
+    {
+      "name": "in_app_before_library",
+      "input": [
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            },
+            {
+              "file": "billing/views.py",
+              "function": "invoice_detail",
+              "line": 41,
+              "in_app": true
+            },
+            {
+              "file": "billing/middleware.py",
+              "function": "__call__",
+              "line": 19,
+              "in_app": true
+            }
+          ]
+        },
+        {
+          "repeat": 60,
+          "frames": [
+            {
+              "file": "django/core/handlers/base.py",
+              "function": "_get_response",
+              "line": 197,
+              "in_app": false
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            },
+            {
+              "file": "billing/views.py",
+              "function": "invoice_detail",
+              "line": 41,
+              "in_app": true
+            },
+            {
+              "file": "billing/middleware.py",
+              "function": "__call__",
+              "line": 19,
+              "in_app": true
+            }
+          ]
+        },
+        {
+          "repeat": 47,
+          "frames": [
+            {
+              "file": "django/core/handlers/base.py",
+              "function": "_get_response",
+              "line": 197,
+              "in_app": false
+            }
+          ]
+        }
+      ],
+      "purpose": "Nothing special to keep beyond position 50"
+    },
+    {
+      "name": "one_in_app_between_library",
+      "input": [
+        {
+          "repeat": 60,
+          "frames": [
+            {
+              "file": "django/core/handlers/base.py",
+              "function": "_get_response",
+              "line": 197,
+              "in_app": false
+            }
+          ]
+        },
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            }
+          ]
+        },
+        {
+          "repeat": 10,
+          "frames": [
+            {
+              "file": "django/core/handlers/exception.py",
+              "function": "inner",
+              "line": 55,
+              "in_app": false
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "repeat": 49,
+          "frames": [
+            {
+              "file": "django/core/handlers/base.py",
+              "function": "_get_response",
+              "line": 197,
+              "in_app": false
+            }
+          ]
+        },
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "billing/services.py",
+              "function": "calculate_total",
+              "line": 88,
+              "in_app": true
+            }
+          ]
+        }
+      ],
+      "purpose": "Fewer than 3 in-app frames leaves more room near the crash"
+    },
+    {
+      "name": "library_only",
+      "input": [
+        {
+          "repeat": 60,
+          "frames": [
+            {
+              "file": "django/core/handlers/base.py",
+              "function": "_get_response",
+              "line": 197,
+              "in_app": false
+            }
+          ]
+        },
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "django/core/handlers/exception.py",
+              "function": "inner",
+              "line": 55,
+              "in_app": false
+            },
+            {
+              "file": "json/decoder.py",
+              "function": "decode",
+              "line": 344,
+              "in_app": false
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "repeat": 48,
+          "frames": [
+            {
+              "file": "django/core/handlers/base.py",
+              "function": "_get_response",
+              "line": 197,
+              "in_app": false
+            }
+          ]
+        },
+        {
+          "repeat": 1,
+          "frames": [
+            {
+              "file": "django/core/handlers/exception.py",
+              "function": "inner",
+              "line": 55,
+              "in_app": false
+            },
+            {
+              "file": "json/decoder.py",
+              "function": "decode",
+              "line": 344,
+              "in_app": false
+            }
+          ]
+        }
+      ],
+      "purpose": "With no in-app frames, the fingerprint uses library frames, so those are kept"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "app": "sample-app",
+  "environment": "production",
+  "error_type": "ValueError",
+  "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+  "task": null,
+  "route": "/invoices/<id>/",
+  "timestamp": "2026-01-15T09:30:00.125Z",
+  "frames": [
+    {
+      "file": "home/views.py",
+      "function": "index",
+      "line": 12,
+      "in_app": true
+    },
+    {
+      "file": "home/management/commands/sync.py",
+      "function": "handle",
+      "line": 30,
+      "in_app": true
+    },
+    {
+      "file": "home/api/views.py",
+      "function": "list_items",
+      "line": 22,
+      "in_app": true
+    },
+    {
+      "file": "users/models.py",
+      "function": "save",
+      "line": 64,
+      "in_app": true
+    }
+  ]
+}

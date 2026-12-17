@@ -19,10 +19,11 @@
 - Two pilot apps. Suggested: Data Crunch and Smart Route (only ones with a live Sentry DSN today).
 
 ## Step 1. Report contract (v1)
-- Allowed JSON fields: app, environment, error type, route pattern, timestamp, stack frames (file, function, line, in_app).
+- Allowed JSON fields: app, environment, error type, route pattern, timestamp, stack frames (file, function, line, in_app). Optional: event_id (random UUIDv4, drops duplicate retries) and task (Celery task name).
 - Never allowed: error messages, local variables, request bodies, headers, cookies, real URLs, user details.
-- Size limits, app key header name, response codes: 202 accepted, 400 bad report, 401 bad key, 413 too big, 429 slow down.
-- Fingerprint (computed by receiver): error type + top in-app frames.
+- Size limits, app key header name, response codes: 202 accepted, 400 bad report, 401 bad key, 413 too big, 429 slow down, 503 database unavailable.
+- Fingerprint (computed by receiver): error type + top 3 in-app frames, without line numbers.
+- Full contract: contract/README.md.
 - Testing: sample reports (good, bad, oversized, fake PHI) used later by both catcher and receiver tests.
 
 ## Step 2. Error catcher module (Python package, installed in each Django app)
@@ -31,11 +32,12 @@
 - Sends from a background thread with a queue; never slows or crashes the app.
 - Keeps one HTTPS connection open and reuses it (the benchmark showed this matters most).
 - Timeouts, retries with backoff, drops reports when the queue is full, handles 429.
-- Configured by env vars: receiver URL, app key, on/off switch.
+- Configured by env vars: receiver URL, app key, on/off switch, app name, environment.
 - Testing: unit tests for report building; fake-PHI tests (fake SSNs, names, dates in messages and variables never appear in the report); mock receiver; receiver-down test (app keeps working); request times unchanged with catcher on.
 
 ## Step 3. Database schema
 - Tables: apps, issues, events, issue_hourly_counts, alert_rules, alert_log, audit_log.
+- From the contract: unique (app, environment, event_id) on events, a scrubbed flag on events, and a scrubbed_count per app that cleanup never reduces.
 - Testing: migrations run forward and back; constraints block bad data (e.g. an event with no issue is rejected).
 
 ## Step 4. Receiver
@@ -43,6 +45,7 @@
 - Checks app key (stored hashed), validates against the contract, scrubs a second time, computes fingerprint.
 - One transaction: find or create issue, save event, increment count.
 - Returns contract response codes; enforces size and rate limits.
+- Count invalid_report (400) responses per app, so a catcher sending blocked fields is visible.
 - Testing: step 1 sample reports; auth tests (missing, wrong, revoked keys); concurrency test (many identical reports create exactly one issue); load test reusing the benchmark script.
 
 ## Step 5. Local end-to-end
@@ -56,7 +59,7 @@
 
 ## Step 7. Email alerts
 - New issue, regression and spike alerts to the shared inbox.
-- Content: app, error type, link only.
+- Content: app, error type, link only. Proposal pending team approval: app, environment and link only (no error_type), since class names can contain PHI.
 - Cooldown so one issue can't flood the inbox.
 - Testing: Django test email backend; assert no details in content and cooldown works.
 

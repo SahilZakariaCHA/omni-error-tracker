@@ -1,0 +1,29 @@
+{
+  "app": "sample-app",
+  "environment": "production",
+  "error_type": "TypeError",
+  "event_id": "3f2b8c1e-5d47-4a9b-8e60-1c7d9f0a2b34",
+  "task": null,
+  "route": "/invoices/<id>/",
+  "timestamp": "2026-01-15T09:30:00.125Z",
+  "frames": [
+    {
+      "file": "pages/invoices/[id].js",
+      "function": "Object.render",
+      "line": 18,
+      "in_app": true
+    },
+    {
+      "file": "components/Total.jsx",
+      "function": "<anonymous>",
+      "line": 7,
+      "in_app": true
+    },
+    {
+      "file": "node_modules/@scope/ui/index.js",
+      "function": "$mount",
+      "line": 2201,
+      "in_app": false
+    }
+  ]
+}

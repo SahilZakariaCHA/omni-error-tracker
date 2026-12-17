@@ -1,0 +1,23 @@
+{
+  "app": "sample-app",
+  "environment": "production",
+  "error_type": "billing.exceptions.InvoiceLocked",
+  "event_id": "a81d4f7c-02be-4c35-9f16-6b5e7d8c9a01",
+  "task": "billing.tasks.send_invoice",
+  "route": null,
+  "timestamp": "2026-01-15T09:30:00.125Z",
+  "frames": [
+    {
+      "file": "billing/tasks.py",
+      "function": "send_invoice",
+      "line": 27,
+      "in_app": true
+    },
+    {
+      "file": "celery/app/trace.py",
+      "function": "trace_task",
+      "line": 453,
+      "in_app": false
+    }
+  ]
+}
