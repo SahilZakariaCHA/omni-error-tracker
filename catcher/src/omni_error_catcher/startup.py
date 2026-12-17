@@ -6,7 +6,7 @@ import os
 import sys
 from typing import Any
 
-from . import capture, log_handler
+from . import capture, celery_hooks, log_handler
 from .config import Config, ConfigError, load_config
 from .paths import Roots, find_roots
 from .report import build_report, encode
@@ -57,6 +57,10 @@ def install(config: Config, roots: Roots) -> None:
     capture.activate(config, roots, sender)
     got_request_exception.connect(_on_request_exception, dispatch_uid=_DISPATCH_UID)
     log_handler.attach(logging.getLogger())
+    try:
+        celery_hooks.connect()
+    except Exception:
+        logger.warning("Omni error catcher: Celery errors won't be reported, as it could not connect.")
     atexit.unregister(_flush_at_exit)
     atexit.register(_flush_at_exit)
 
@@ -68,6 +72,7 @@ def uninstall() -> None:
 
     got_request_exception.disconnect(dispatch_uid=_DISPATCH_UID)
     log_handler.detach(logging.getLogger())
+    celery_hooks.disconnect()
     capture.flush(SHUTDOWN_FLUSH_SECONDS)
     capture.deactivate()
     atexit.unregister(_flush_at_exit)
