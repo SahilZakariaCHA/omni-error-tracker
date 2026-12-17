@@ -37,7 +37,7 @@ def test_wheel_has_the_contract_and_no_dependencies(tmp_path: Path) -> None:
 
 
 def test_building_and_sending_need_only_the_standard_library() -> None:
-    modules = ["_contract", "config"]
+    modules = ["_contract", "config", "paths", "routes", "report", "transport", "sender"]
     code = (
         "import importlib, sys\n"
         f"[importlib.import_module('omni_error_catcher.' + m) for m in {modules!r}]\n"
