@@ -55,6 +55,8 @@ def _library_folders() -> list[str | None]:
         *(sysconfig.get_path(name) for name in names),
         *site.getsitepackages(),
         site.getusersitepackages(),
+        # Package folders added by .pth files or tools that layer environments.
+        *(entry for entry in sys.path if os.path.basename(entry) in _PACKAGE_FOLDERS),
     ]
 
 

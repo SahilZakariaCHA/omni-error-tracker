@@ -25,13 +25,21 @@ def current_route() -> str | None:
     return route_of(reference()) if reference is not None else None
 
 
+def _reference(request: object) -> "weakref.ref[Any] | None":
+    try:
+        return weakref.ref(request)
+    except TypeError:
+        # Not a Django request. Its errors are still reported, without a route.
+        return None
+
+
 @sync_and_async_middleware
 def route_middleware(get_response: Callable[[Any], Any]) -> Callable[[Any], Any]:
     if iscoroutinefunction(get_response):
 
         async def async_middleware(request: Any) -> Any:
             previous = _current_request.get()
-            _current_request.set(weakref.ref(request))
+            _current_request.set(_reference(request))
             try:
                 response: Awaitable[Any] = get_response(request)
                 return await response
@@ -42,7 +50,7 @@ def route_middleware(get_response: Callable[[Any], Any]) -> Callable[[Any], Any]
 
     def middleware(request: Any) -> Any:
         previous = _current_request.get()
-        _current_request.set(weakref.ref(request))
+        _current_request.set(_reference(request))
         try:
             return get_response(request)
         finally:

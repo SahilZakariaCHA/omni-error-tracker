@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import pytest
-
 from omni_error_catcher.paths import Roots, find_roots, locate
 
 ROOTS = Roots(
@@ -48,3 +47,15 @@ def test_finds_this_interpreter_and_symlinked_projects(tmp_path: Path) -> None:
 @pytest.mark.parametrize("root", [None, "/", "/home/jane", "relative"])
 def test_unusable_project_root_gives_no_project(root: str | None) -> None:
     assert find_roots(root).project == ()
+
+
+def test_package_folders_on_the_import_path_are_library_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layered = tmp_path / "layer" / "site-packages"
+    elsewhere = tmp_path / "vendor"
+    monkeypatch.syspath_prepend(str(elsewhere))
+    monkeypatch.syspath_prepend(str(layered))
+    roots = find_roots(None)
+    assert locate(f"{layered}/requests/api.py", roots) == ("requests/api.py", False)
+    assert locate(f"{elsewhere}/x.py", roots) == (None, False)
