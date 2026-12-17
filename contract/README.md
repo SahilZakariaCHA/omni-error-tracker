@@ -64,7 +64,7 @@ The receiver checks in this order, and the first failure decides the answer:
 | 6 | Not strict JSON | 400 `invalid_json` |
 | 7 | Fails the schema, or the date is impossible | 400 `invalid_report` |
 | 8 | App or environment doesn't match the key | 400 `app_mismatch` |
-| 9 | Same app and `event_id` already stored | 202, nothing stored or counted |
+| 9 | Same app, environment and `event_id` already stored | 202, nothing stored or counted |
 | 10 | Scrubbed, fingerprinted and saved | 202 |
 
 **Database unavailable:** looking up the key is the first step that needs the database. If it is down, a missing or malformed key still gets 401, and everything else gets 503 `unavailable`. Never answer 401 for a key that couldn't be looked up, because the catcher would stop sending for 5 minutes.
@@ -104,7 +104,7 @@ Truncation therefore never changes the fingerprint.
 
 ## Duplicates
 
-Uniqueness is on `(app, event_id)`, across environments. The first report stored wins, even if a later one differs, and the sender gets the same 202 either way. A database constraint must enforce this, because two retries can arrive at once. It lasts as long as the event is kept. Reports without an `event_id` are always stored.
+Uniqueness is on `(app, environment, event_id)`, so a staging report can never block a production one. The first report stored wins, even if a later one differs, and the sender gets the same 202 either way. A database constraint must enforce this, because two retries can arrive at once. It lasts as long as the event is kept. Reports without an `event_id` are always stored.
 
 ## Scrubbing
 

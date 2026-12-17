@@ -157,11 +157,19 @@ def duplicate_sequences() -> list[Json]:
             scrubbed_count={"sample-app": 0},
         ),
         sequence(
-            "same event_id in another environment is a duplicate, and the first report wins",
+            "first report wins when a later one differs",
             accepted(REQUEST),
-            accepted("good/staging_same_event_id.json", "valid_staging"),
+            accepted("good/other_error_same_event_id.json"),
             events=1,
             issues=1,
+            scrubbed_count={"sample-app": 0},
+        ),
+        sequence(
+            "same event_id from two environments is stored twice",
+            accepted(REQUEST),
+            accepted("good/staging_same_event_id.json", "valid_staging"),
+            events=2,
+            issues=2,
             scrubbed_count={"sample-app": 0},
         ),
         sequence(

@@ -176,6 +176,11 @@ def good_payloads() -> list[Payload]:
             key={"app": "sample-app", "environment": "staging"},
         ),
         good(
+            "other_error_same_event_id",
+            report(error_type="KeyError"),
+            "Same app, environment and event_id as request.json, but a different error",
+        ),
+        good(
             "other_app_same_event_id",
             report(app="sample-app-two"),
             "Same event_id as request.json, sent from another app",

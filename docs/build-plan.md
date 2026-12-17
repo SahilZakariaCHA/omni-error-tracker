@@ -37,7 +37,7 @@
 
 ## Step 3. Database schema
 - Tables: apps, issues, events, issue_hourly_counts, alert_rules, alert_log, audit_log.
-- From the contract: unique (app, event_id) on events, a scrubbed flag on events, and a scrubbed_count per app that cleanup never reduces.
+- From the contract: unique (app, environment, event_id) on events, a scrubbed flag on events, and a scrubbed_count per app that cleanup never reduces.
 - Testing: migrations run forward and back; constraints block bad data (e.g. an event with no issue is rejected).
 
 ## Step 4. Receiver

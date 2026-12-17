@@ -185,6 +185,17 @@
       }
     },
     {
+      "file": "good/other_error_same_event_id.json",
+      "status": 202,
+      "code": null,
+      "schema_valid": true,
+      "caught_by": null,
+      "after_scrub": {},
+      "scrubbed": false,
+      "known_gap": false,
+      "purpose": "Same app, environment and event_id as request.json, but a different error"
+    },
+    {
       "file": "good/other_app_same_event_id.json",
       "status": 202,
       "code": null,

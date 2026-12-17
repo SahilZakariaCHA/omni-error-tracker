@@ -40,7 +40,7 @@
     "pause_after_401_seconds": 300
   },
   "duplicates": {
-    "unique_on": ["app", "event_id"],
+    "unique_on": ["app", "environment", "event_id"],
     "winner": "first_stored",
     "without_event_id": "always_stored"
   },

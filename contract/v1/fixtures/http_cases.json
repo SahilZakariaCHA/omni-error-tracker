@@ -518,7 +518,35 @@
       }
     },
     {
-      "name": "same event_id in another environment is a duplicate, and the first report wins",
+      "name": "first report wins when a later one differs",
+      "requests": [
+        {
+          "key": "valid",
+          "payload": "good/request.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        },
+        {
+          "key": "valid",
+          "payload": "good/other_error_same_event_id.json",
+          "expect": {
+            "status": 202,
+            "code": null
+          }
+        }
+      ],
+      "stored": {
+        "events": 1,
+        "issues": 1,
+        "scrubbed_count": {
+          "sample-app": 0
+        }
+      }
+    },
+    {
+      "name": "same event_id from two environments is stored twice",
       "requests": [
         {
           "key": "valid",
@@ -538,8 +566,8 @@
         }
       ],
       "stored": {
-        "events": 1,
-        "issues": 1,
+        "events": 2,
+        "issues": 2,
         "scrubbed_count": {
           "sample-app": 0
         }

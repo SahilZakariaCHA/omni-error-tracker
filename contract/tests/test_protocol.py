@@ -26,6 +26,11 @@ def test_fingerprint_ignores_event_id_and_task(protocol: Json) -> None:
     assert {"event_id", "task", "line"} <= set(protocol["fingerprint"]["excluded_fields"])
 
 
+def test_duplicates_are_matched_within_one_app_and_environment(protocol: Json) -> None:
+    assert protocol["duplicates"]["unique_on"] == ["app", "environment", "event_id"]
+    assert set(protocol["key_scope"]) < set(protocol["duplicates"]["unique_on"])
+
+
 def test_scrub_placeholders_are_valid_reports(
     protocol: Json, report_validator: Draft202012Validator,
 ) -> None:
@@ -111,8 +116,8 @@ def test_sequences_expect_the_right_stored_counts(http_cases: Json, protocol: Js
             if request["expect"]["status"] != 202:
                 continue
             report = json.loads((FIXTURES / request["payload"]).read_bytes())
-            identity = (report["app"], report.get("event_id"))
-            if identity[1] is not None and identity in seen:
+            identity = tuple(report.get(name) for name in protocol["duplicates"]["unique_on"])
+            if "event_id" in report and identity in seen:
                 continue
             seen = seen | {identity}
             events += 1
