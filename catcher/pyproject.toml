@@ -1,0 +1,15 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "omni-error-catcher"
+version = "0.1.0"
+description = "Sends Django and Celery errors to the Omni error tracker, without patient data"
+readme = "README.md"
+requires-python = ">=3.10"
+# Keep this empty. Django and Celery come from the app, at the app's versions.
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/omni_error_catcher"]

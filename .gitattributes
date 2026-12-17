@@ -1,2 +1,5 @@
 # Payload fixtures are compared byte for byte, so git must never change line endings.
 contract/v1/fixtures/** -text
+# These copies are compared byte for byte with contract/v1.
+contract/v1/*.json -text
+catcher/src/omni_error_catcher/contract/** -text

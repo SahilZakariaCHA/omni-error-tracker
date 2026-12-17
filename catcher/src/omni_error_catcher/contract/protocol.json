@@ -1,0 +1,115 @@
+{
+  "version": "v1",
+  "method": "POST",
+  "endpoint": "/api/errors/v1/events",
+  "key_header": "X-Omni-Error-Key",
+  "key_scope": ["app", "environment"],
+  "content_type": "application/json",
+  "max_body_bytes": 32768,
+  "max_frames": 50,
+  "max_json_depth": 32,
+  "retry_after_seconds": { "min": 1, "max": 60 },
+  "responses": [
+    { "status": 202, "code": null, "retry": false },
+    { "status": 400, "code": "bad_request", "retry": false },
+    { "status": 400, "code": "invalid_json", "retry": false },
+    { "status": 400, "code": "invalid_report", "retry": false },
+    { "status": 400, "code": "app_mismatch", "retry": false },
+    { "status": 401, "code": "unauthorized", "retry": false },
+    { "status": 413, "code": "report_too_large", "retry": false },
+    { "status": 429, "code": "rate_limited", "retry": true },
+    { "status": 503, "code": "unavailable", "retry": true }
+  ],
+  "check_order": [
+    { "check": "key_format", "status": 401, "code": "unauthorized" },
+    { "check": "key_lookup", "status": 401, "code": "unauthorized" },
+    { "check": "rate_limit", "status": 429, "code": "rate_limited" },
+    { "check": "content_length_present", "status": 400, "code": "bad_request" },
+    { "check": "content_length_within_limit", "status": 413, "code": "report_too_large" },
+    { "check": "content_type_and_encoding", "status": 400, "code": "bad_request" },
+    { "check": "json", "status": 400, "code": "invalid_json" },
+    { "check": "schema_and_real_date", "status": 400, "code": "invalid_report" },
+    { "check": "key_matches_app_and_environment", "status": 400, "code": "app_mismatch" },
+    { "check": "duplicate", "status": 202, "code": null },
+    { "check": "stored", "status": 202, "code": null }
+  ],
+  "database_unavailable": { "status": 503, "code": "unavailable", "from_check": "key_lookup" },
+  "catcher": {
+    "max_attempts": 3,
+    "attempts_include_429": true,
+    "pause_after_401_seconds": 300
+  },
+  "duplicates": {
+    "unique_on": ["app", "environment", "event_id"],
+    "winner": "first_stored",
+    "without_event_id": "always_stored"
+  },
+  "fingerprint": {
+    "prefix": "v1:",
+    "algorithm": "sha256",
+    "max_frames": 3,
+    "modes": ["in_app", "all", "none"],
+    "frame_fields": ["file", "function"],
+    "excluded_fields": ["app", "environment", "event_id", "task", "route", "timestamp", "line"],
+    "issue_unique_on": ["app", "environment", "fingerprint"]
+  },
+  "scrub": {
+    "placeholders": {
+      "error_type": "UnknownError",
+      "task": "UnknownTask",
+      "route": null,
+      "file": "<redacted>",
+      "function": "<redacted>"
+    },
+    "rules": [
+      {
+        "name": "ssn_shape",
+        "fields": ["error_type", "task", "route", "file", "function"],
+        "pattern": "(?<![0-9])[0-9]{3}[^A-Za-z0-9]{1,2}[0-9]{2}[^A-Za-z0-9]{1,2}[0-9]{4}(?![0-9])"
+      },
+      {
+        "name": "phone_shape",
+        "fields": ["error_type", "task", "route", "file", "function"],
+        "pattern": "(?<![0-9])[0-9]{3}[^A-Za-z0-9]{1,2}[0-9]{3}[^A-Za-z0-9]{1,2}[0-9]{4}(?![0-9])"
+      },
+      {
+        "name": "date_shape",
+        "fields": ["error_type", "task", "route", "file", "function"],
+        "pattern": "(?<![0-9])(?:[0-9]{4}[^A-Za-z0-9]{1,2}[0-9]{1,2}[^A-Za-z0-9]{1,2}[0-9]{1,2}|[0-9]{1,2}[^A-Za-z0-9]{1,2}[0-9]{1,2}[^A-Za-z0-9]{1,2}[0-9]{4})(?![0-9])"
+      },
+      {
+        "name": "digit_run",
+        "fields": ["error_type", "task", "route", "function"],
+        "pattern": "[0-9]{7}"
+      },
+      {
+        "name": "digit_run_in_file",
+        "fields": ["file"],
+        "pattern": "[0-9]{9}"
+      },
+      {
+        "name": "uuid",
+        "fields": ["route"],
+        "pattern": "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+      },
+      {
+        "name": "home_directory",
+        "fields": ["file"],
+        "pattern": "^(?:home/(?!(?:admin|api|blocks|forms|management|migrations|models|serializers|services|tasks|templatetags|tests|utils|views)/)|mnt/[^/]+/Users/|(?:usr|var)/home/)[^/]+/"
+      },
+      {
+        "name": "email",
+        "fields": ["file"],
+        "pattern": "[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\\.[A-Za-z]{2,}"
+      }
+    ],
+    "recording": {
+      "recorded_by": "receiver",
+      "event_flag": "scrubbed",
+      "app_counter": "scrubbed_count",
+      "count_per": "report",
+      "count_duplicates": false,
+      "count_placeholders_already_present": false
+    }
+  }
+}
