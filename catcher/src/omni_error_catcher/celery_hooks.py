@@ -58,7 +58,7 @@ def _on_task_failure(sender: Any = None, exception: Any = None, **_: Any) -> Non
         name = getattr(sender, "name", None)
         # An empty name doesn't fit the format, so it is sent as UnknownTask.
         capture.capture_exception(exc, task=name if isinstance(name, str) else "")
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
@@ -81,7 +81,7 @@ def _current_task_name() -> str | None:
         from celery import current_task
 
         name = getattr(current_task, "name", None) if current_task else None
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     return name if isinstance(name, str) else None
 
@@ -90,7 +90,7 @@ def _on_logger_setup(sender: Any = None, logger: Any = None, **_: Any) -> None:
     try:
         if isinstance(logger, logging.Logger):
             log_handler.attach(logger)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
@@ -101,12 +101,12 @@ def _reattach(**_: Any) -> None:
         task_logger = logging.getLogger("celery.task")
         if not task_logger.propagate:
             log_handler.attach(task_logger)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
 def _flush(**_: Any) -> None:
     try:
         capture.flush(SHUTDOWN_FLUSH_SECONDS)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass

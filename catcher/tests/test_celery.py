@@ -10,11 +10,10 @@ from celery.utils.log import get_task_logger
 from contract_files import Json, load
 from fake_errors import raiser
 from mock_receiver import MockReceiver
-from test_django import Catcher, assert_expected, assert_never_sent
-
 from omni_error_catcher import capture
 from omni_error_catcher.log_handler import CatcherHandler
 from omni_error_catcher.startup import uninstall
+from test_django import Catcher, assert_expected, assert_never_sent
 
 CASES = [c for c in load("fixtures/fake_phi/catcher_inputs.json")["inputs"] if "celery" in c["simulate"]]
 app = Celery("tests", broker="memory://", backend="cache+memory://")

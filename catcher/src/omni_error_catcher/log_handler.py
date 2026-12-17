@@ -30,7 +30,7 @@ class CatcherHandler(logging.Handler):
             exc = record.exc_info[1]
             if isinstance(exc, BaseException):
                 capture_exception(exc, route=_current_route())
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
 
     def handleError(self, record: logging.LogRecord) -> None:

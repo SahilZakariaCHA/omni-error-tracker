@@ -44,5 +44,5 @@ def test_building_and_sending_need_only_the_standard_library() -> None:
         "found = {m.partition('.')[0] for m in sys.modules} - set(sys.stdlib_module_names)\n"
         "print(sorted(m for m in found if m in ('django', 'celery', 'jsonschema', 'requests')))"
     )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert result.stdout.strip() == "[]", result.stderr

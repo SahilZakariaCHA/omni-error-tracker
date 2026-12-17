@@ -102,7 +102,7 @@ class MockReceiver:
         wait_until(lambda: len(self.received) >= count, timeout)
         return self.received
 
-    def __enter__(self) -> "MockReceiver":
+    def __enter__(self) -> "MockReceiver":  # noqa: PYI034 - typing.Self needs Python 3.11
         threading.Thread(target=self._server.serve_forever, args=(0.02,), daemon=True).start()
         return self
 

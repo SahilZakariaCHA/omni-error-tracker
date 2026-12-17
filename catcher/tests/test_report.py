@@ -4,8 +4,15 @@ import json
 from typing import Any
 
 import pytest
-from contract_files import Json, expand, hash_input, is_real_time, load, scrub_changes, validator
-
+from contract_files import (
+    Json,
+    expand,
+    hash_input,
+    is_real_time,
+    load,
+    scrub_changes,
+    validator,
+)
 from omni_error_catcher.paths import Roots
 from omni_error_catcher.report import Captured, build_report, encode, scrub, truncate
 

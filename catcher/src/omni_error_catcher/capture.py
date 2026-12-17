@@ -79,7 +79,7 @@ def capture_exception(
         )
         if active.sender.submit(captured):
             _mark(exc)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         # A fault in the catcher must never become the app's problem.
         pass
 
@@ -102,7 +102,7 @@ def _frames(exc: BaseException) -> tuple[RawFrame, ...]:
 
 
 def _timestamp() -> str:
-    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")  # noqa: UP017
     return now.replace("+00:00", "Z")
 
 
@@ -115,6 +115,6 @@ def _mark(exc: BaseException) -> None:
     try:
         # Written to __dict__ directly, so exceptions that block attributes still take it.
         vars(exc)[_MARK] = _clock()
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         # Without the mark, the worst case is one duplicate report.
         pass

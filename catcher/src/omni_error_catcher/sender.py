@@ -145,12 +145,12 @@ class Sender:
                 transport = transport or self._new_transport()
                 if not self._deliver(state, transport, item):
                     self._abandon_queue(state)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # Not logged: the text could hold anything. It shows up in the dropped count.
                 state.dropped += 1
             try:
                 self._warn_about_drops(state)
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 # A broken log handler in the app must not stop reports.
                 pass
 

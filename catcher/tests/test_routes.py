@@ -1,5 +1,4 @@
 import pytest
-
 from omni_error_catcher.routes import clean_route
 
 

@@ -5,7 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from omni_error_catcher import capture
 from omni_error_catcher.startup import start, uninstall
 

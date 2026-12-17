@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Any
 
 import django_site
@@ -14,7 +14,6 @@ from django.test import AsyncClient, Client, RequestFactory
 from django.urls import resolve
 from fake_errors import DEFAULT_PROJECT_ROOT, raiser, stack
 from mock_receiver import Answer, MockReceiver
-
 from omni_error_catcher import capture
 from omni_error_catcher.config import Config
 from omni_error_catcher.paths import Roots, find_roots
@@ -131,7 +130,7 @@ def test_full_stack_with_a_virtualenv_inside_the_project(
     request.resolver_match = resolve(request.path)
     try:
         stack(case["simulate"])()
-    except Exception as exc:
+    except ValueError as exc:  # JSONDecodeError
         exc.__traceback__ = exc.__traceback__.tb_next  # Leave out this test's own frame.
         got_request_exception.send(sender=None, request=request)
     (report,) = catcher.reports(1)
@@ -148,7 +147,7 @@ def test_logged_errors(
     if "exception" in case["simulate"]:
         try:
             raiser(case["simulate"])()
-        except Exception:
+        except ValueError:
             django_site.logger.error(log["message"], *log["args"], exc_info=log["exc_info"])
     else:
         django_site.logger.error(log["message"], *log["args"], exc_info=log["exc_info"])
@@ -266,7 +265,7 @@ def test_some_loggers_are_ignored(name: str, catcher: Catcher) -> None:
     try:
         raise ValueError
     except ValueError:
-        logging.getLogger(name).error("Ignored", exc_info=True)
+        logging.getLogger(name).exception("Ignored")
     catcher.reports(0)
 
 

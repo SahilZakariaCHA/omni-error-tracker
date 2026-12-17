@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import pytest
-
 from omni_error_catcher.config import ConfigError, load_config
 
 GOOD = {

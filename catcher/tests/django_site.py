@@ -25,6 +25,18 @@ async def async_view(_request: HttpRequest) -> HttpResponse:
     return HttpResponse("ok")
 
 
+def fail_view(_request: HttpRequest) -> HttpResponse:
+    raise ValueError("Jane Testpatient")
+
+
+def log_view(_request: HttpRequest) -> HttpResponse:
+    try:
+        raise KeyError("Jane Testpatient")
+    except KeyError:
+        logger.exception("Lookup failed for %s", "Jane Testpatient")
+    return HttpResponse("ok")
+
+
 def case_middleware(get_response: Callable) -> Callable:
     """Runs before URL resolution, checks the host and adds a user, as real middleware would."""
 
@@ -48,4 +60,6 @@ urlpatterns = [
     path("async/", async_view),
     re_path(r"^reports/(?P<year>[0-9]{4})/$", view),
     path("edi/837/", view),
+    path("fail/", fail_view),
+    path("log/", log_view),
 ]

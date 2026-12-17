@@ -41,7 +41,7 @@ def start(settings: Any) -> None:
                 " <redacted>. Set BASE_DIR or OMNI_ERROR_PROJECT_ROOT."
             )
         install(config, roots)
-    except Exception:
+    except Exception:  # noqa: BLE001
         _quietly_uninstall()
         logger.warning("Omni error catcher is off: it could not start.")
 
@@ -59,7 +59,7 @@ def install(config: Config, roots: Roots) -> None:
     log_handler.attach(logging.getLogger())
     try:
         celery_hooks.connect()
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.warning("Omni error catcher: Celery errors won't be reported, as it could not connect.")
     atexit.unregister(_flush_at_exit)
     atexit.register(_flush_at_exit)
@@ -86,14 +86,14 @@ def _on_request_exception(sender: object = None, request: object = None, **_: An
         exc = sys.exc_info()[1]
         if exc is not None:
             capture.capture_exception(exc, route=route_of(request))
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
 def _flush_at_exit() -> None:
     try:
         capture.flush(SHUTDOWN_FLUSH_SECONDS)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
@@ -105,5 +105,5 @@ def _base_dir(settings: Any) -> str | None:
 def _quietly_uninstall() -> None:
     try:
         uninstall()
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass

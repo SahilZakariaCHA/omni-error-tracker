@@ -6,7 +6,6 @@ from collections.abc import Callable
 
 import pytest
 from mock_receiver import wait_until
-
 from omni_error_catcher.sender import DROP_WARNING_SECONDS, QUEUE_LIMIT, Sender
 from omni_error_catcher.transport import Answer
 

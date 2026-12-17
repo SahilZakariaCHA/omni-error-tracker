@@ -10,7 +10,6 @@ import warnings
 import pytest
 from contract_files import Json, load, outcome, validator
 from mock_receiver import KEY, Answer, MockReceiver, Received, wait_until
-
 from omni_error_catcher.config import Config
 from omni_error_catcher.sender import Sender
 from omni_error_catcher.transport import Transport
