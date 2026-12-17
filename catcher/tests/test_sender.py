@@ -129,6 +129,7 @@ def test_full_queue_drops_without_blocking() -> None:
     assert accepted[-1] is False
     assert not sender.has_room()
     transport.gate.set()
+    assert sender.flush(5)
 
 
 def test_dropped_reports_are_counted_in_one_warning(caplog: pytest.LogCaptureFixture) -> None:
@@ -175,6 +176,7 @@ def test_flush_gives_up_after_its_limit() -> None:
     sender.submit(ITEM)
     assert sender.flush(0.05) is False
     transport.gate.set()
+    assert sender.flush(5)
 
 
 @pytest.mark.parametrize("answer", [Answer(401), Answer(429, "60"), DOWN])
