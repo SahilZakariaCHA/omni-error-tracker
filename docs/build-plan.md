@@ -32,7 +32,7 @@
 - Sends from a background thread with a queue; never slows or crashes the app.
 - Keeps one HTTPS connection open and reuses it (the benchmark showed this matters most).
 - Timeouts, retries with backoff, drops reports when the queue is full, handles 429.
-- Configured by env vars: receiver URL, app key, on/off switch.
+- Configured by env vars: receiver URL, app key, on/off switch, app name, environment.
 - Testing: unit tests for report building; fake-PHI tests (fake SSNs, names, dates in messages and variables never appear in the report); mock receiver; receiver-down test (app keeps working); request times unchanged with catcher on.
 
 ## Step 3. Database schema
@@ -45,6 +45,7 @@
 - Checks app key (stored hashed), validates against the contract, scrubs a second time, computes fingerprint.
 - One transaction: find or create issue, save event, increment count.
 - Returns contract response codes; enforces size and rate limits.
+- Count invalid_report (400) responses per app, so a catcher sending blocked fields is visible.
 - Testing: step 1 sample reports; auth tests (missing, wrong, revoked keys); concurrency test (many identical reports create exactly one issue); load test reusing the benchmark script.
 
 ## Step 5. Local end-to-end
@@ -58,7 +59,7 @@
 
 ## Step 7. Email alerts
 - New issue, regression and spike alerts to the shared inbox.
-- Content: app, error type, link only.
+- Content: app, error type, link only. Proposal pending team approval: app, environment and link only (no error_type), since class names can contain PHI.
 - Cooldown so one issue can't flood the inbox.
 - Testing: Django test email backend; assert no details in content and cooldown works.
 
