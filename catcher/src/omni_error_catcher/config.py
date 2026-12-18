@@ -24,9 +24,10 @@ _KEY_FORMAT = re.compile(r"[\x21-\x7e]{1,256}")
 _HOST_FORMAT = re.compile(r"[A-Za-z0-9._:-]+")
 # Folders that hold users' home folders. Stripping one of them would leave the username at
 # the start of every reported path. A single user's folder, such as /home/jane, is fine:
-# all of it is stripped. Same folders as the contract's home_directory scrub rule, plus
-# /root and the Windows drives WSL mounts under /mnt.
-_TOO_BROAD = re.compile(r"/|/root|/home|/Users|/var/home|/usr/home|/mnt(?:/[A-Za-z](?:/Users)?)?")
+# all of it is stripped. Any folder named home or Users counts, wherever it is (/home,
+# /var/home, /Volumes/Data/Users, /mnt/c/Users), as do /, /root, /mnt and the Windows
+# drives WSL mounts under it. Case is ignored, because WSL drives and macOS ignore it.
+_TOO_BROAD = re.compile(r"/+|/+root|/+mnt(?:/[a-z])?|.*/(?:home|users)", re.IGNORECASE)
 
 
 class ConfigError(Exception):

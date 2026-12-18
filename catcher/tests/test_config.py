@@ -74,6 +74,21 @@ def test_missing_setting_is_named(name: str, value: str | None) -> None:
         ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c"),
         ("OMNI_ERROR_PROJECT_ROOT", "/mnt/D/"),
         ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c/Users"),
+        # Case-insensitive filesystems: WSL's Windows drives and macOS.
+        ("OMNI_ERROR_PROJECT_ROOT", "/HOME"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/users"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/C/USERS"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c/users"),
+        # Any folder named home or Users holds home folders, wherever it is.
+        ("OMNI_ERROR_PROJECT_ROOT", "/Volumes/Data/Users"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/System/Volumes/Data/Users"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/host/c/Users"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/c/Users"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/export/home"),
+        # Spellings that normalise to a refused folder.
+        ("OMNI_ERROR_PROJECT_ROOT", "//home"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/home/jane/.."),
+        ("OMNI_ERROR_PROJECT_ROOT", "/home/./"),
     ],
 )
 def test_invalid_setting_is_named_but_its_value_is_not(name: str, value: str) -> None:
@@ -103,6 +118,8 @@ def test_plain_http_is_allowed_in_development_only() -> None:
         "/Users/jane",
         "/mnt/c/Users/jane",
         "/var/home/jane",
+        "/Volumes/Data/Users/jane",
+        "/mnt/c/users/jane",
         # Deployment folders, including ones under /mnt that aren't Windows drives.
         "/mnt/app",
         "/mnt/efs",

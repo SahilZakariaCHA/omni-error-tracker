@@ -71,3 +71,10 @@ def test_package_folders_on_the_import_path_are_library_roots(
 )
 def test_a_user_folder_as_project_root_hides_the_name(root: str, path: str) -> None:
     assert locate(path, find_roots(root)) == ("billing/views.py", True)
+
+
+@pytest.mark.parametrize("root", ["//home", "/home/jane/..", "/HOME", "/Volumes/Data/Users"])
+def test_spellings_of_a_home_holder_are_never_a_root(root: str) -> None:
+    roots = find_roots(root)
+    assert roots.project == ()
+    assert locate("/home/jane/billing/views.py", roots) == (None, False)

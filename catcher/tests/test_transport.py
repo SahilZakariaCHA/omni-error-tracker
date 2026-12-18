@@ -289,11 +289,27 @@ def test_which_addresses_count_as_local(address: str, allowed: bool) -> None:
     assert is_local_address(address) is allowed
 
 
+def read_request(connection: socket.socket) -> bytes:
+    """Read a whole request, headers and body, which may arrive in several pieces."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        data += connection.recv(65536)
+    head, _, rest = data.partition(b"\r\n\r\n")
+    length = next(
+        int(line.split(b":", 1)[1])
+        for line in head.split(b"\r\n")
+        if line.lower().startswith(b"content-length:")
+    )
+    while len(rest) < length:
+        rest += connection.recv(65536)
+    return head
+
+
 def closing_server(server: socket.socket, status: bytes = b"202 Accepted") -> None:
     """Answers once with Connection: close, sending the body a moment after the headers."""
     connection, _ = server.accept()
     with connection:
-        connection.recv(65536)
+        read_request(connection)
         head = b"HTTP/1.1 " + status + b"\r\nConnection: close\r\nContent-Length: 4\r\n\r\n"
         connection.sendall(head)
         time.sleep(0.3)
@@ -310,22 +326,57 @@ def test_answer_that_closes_the_connection_is_read(status: bytes, expected: int)
         thread.join()
 
 
+def resolving_to(*addresses: str, port: int) -> object:
+    def resolve(*_args: object, **_kwargs: object) -> list:
+        return [
+            (socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port))
+            for a in addresses
+        ]
+
+    return resolve
+
+
+class RefusedConnection:
+    """Stands in for a connection whose address has nothing listening."""
+
+    timeout: float | None = None
+
+    def connect(self) -> None:
+        raise ConnectionRefusedError
+
+    def close(self) -> None:
+        pass
+
+
 def test_plain_http_tries_each_local_address() -> None:
-    """localhost can resolve to ::1 first while the receiver listens on IPv4 only."""
+    """localhost can resolve to ::1 first while the receiver listens on IPv4 only.
+
+    The ::1 attempt is refused by a stand-in, so the test doesn't depend on IPv6.
+    """
     with MockReceiver() as plain:
+        resolve = resolving_to("::1", "127.0.0.1", port=plain.port)
+        opened: list[str] = []
+        transport = Transport(plain_config(plain.port), resolve=resolve)
+        real_open = transport._open
 
-        def resolve(*_args: object, **_kwargs: object) -> list:
-            stream = socket.SOCK_STREAM
-            return [
-                (socket.AF_INET, stream, 6, "", ("203.0.113.5", plain.port)),
-                (socket.AF_INET6, stream, 6, "", ("::1", plain.port, 0, 0)),
-                (socket.AF_INET, stream, 6, "", ("127.0.0.1", plain.port)),
-            ]
+        def open_(address: str) -> object:
+            opened.append(address)
+            return RefusedConnection() if address == "::1" else real_open(address)
 
+        transport._open = open_  # type: ignore[method-assign]
+        assert transport.send(body()).status == 202
+        assert opened == ["::1", "127.0.0.1"]
+        transport.close()
+
+
+def test_plain_http_skips_public_addresses_among_local_ones() -> None:
+    """A name with both public and private addresses is sent only to the private ones."""
+    with MockReceiver() as plain:
+        resolve = resolving_to("203.0.113.5", "127.0.0.1", "198.51.100.7", port=plain.port)
         opened: list[str] = []
         transport = Transport(plain_config(plain.port), resolve=resolve)
         real_open = transport._open
         transport._open = lambda address: opened.append(address) or real_open(address)  # type: ignore[method-assign]
         assert transport.send(body()).status == 202
-        assert opened == ["::1", "127.0.0.1"]
+        assert opened == ["127.0.0.1"]
         transport.close()
