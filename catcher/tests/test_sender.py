@@ -75,6 +75,7 @@ DOWN = Answer(None)
         ([DOWN] * 3, 3, [1, 4]),
         ([Answer(429, "7"), Answer(202)], 2, [7]),
         ([Answer(429, "7"), DOWN, Answer(202)], 3, [7, 4]),
+        ([Answer(None, final=True)], 1, []),
     ],
 )
 def test_contract_reactions(answers: list[Answer], attempts: int, delays: list[float]) -> None:

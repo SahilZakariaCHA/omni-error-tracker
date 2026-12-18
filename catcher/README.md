@@ -34,7 +34,7 @@ Supported: Python 3.10+, Django 4.2+, Celery 5.3+, with gunicorn (sync workers, 
 
 If a setting is missing or invalid, the catcher stays off and logs one warning per process naming the variable, never its value. The app runs normally. `OMNI_ERROR_ENABLED=false` switches it off without a warning.
 
-If no project root is usable, the catcher still runs, but app files are sent as `<redacted>`, which makes grouping worse. Home folders and the folders that hold them are refused, because they would leave usernames in paths: `/`, `/root`, `/home`, `/Users`, `/var/home`, `/usr/home`, `/mnt/<drive>`, `/mnt/<drive>/Users`, and any single user's folder under them, such as `/home/jane`. A project inside one, such as `/home/jane/app`, is fine.
+If no project root is usable, the catcher still runs, but app files are sent as `<redacted>`, which makes grouping worse. The folders that hold users' home folders are refused, because stripping one would leave the username at the start of every path: `/`, `/root`, `/home`, `/Users`, `/var/home`, `/usr/home`, `/mnt`, `/mnt/<drive>` and `/mnt/<drive>/Users`. A single user's folder, such as `/home/jane` or `/home/app`, is fine: it is stripped from every path, so the name never appears. So are folders inside one, and deployment folders such as `/mnt/efs`.
 
 ## What is reported
 
@@ -51,7 +51,7 @@ These are not reported:
 - `django.security.*` records, which are mostly bots sending bad Host headers.
 - Errors logged without an exception, because only their message would be left.
 
-An exception object that is reported and then raised or logged again within 60 seconds is sent once, as when code logs an error and re-raises it. The catcher never changes the app's exceptions: it remembers recent ones itself. Custom exception classes are held by weak reference only. Built-in ones such as `ValueError` can't be, so the last 8 reported are kept in memory until newer errors replace them. Celery retries are not reported.
+An exception object that is reported and then raised or logged again within 60 seconds is sent once, as when code logs an error and re-raises it. The catcher never changes the app's exceptions: it remembers recent ones itself. Custom exception classes are held by weak reference only. Built-in ones such as `ValueError` can't be, so the last 8 reported are kept in memory until newer errors replace them. Only the last 8 reports are remembered, so if more than 8 different errors are reported within 60 seconds, a late repeat of an older one is sent again. Celery retries are not reported.
 
 **Loggers that don't propagate** (`"propagate": False` in `LOGGING`) never reach the root logger. Add the handler to them:
 
@@ -66,7 +66,7 @@ An exception object that is reported and then raised or logged again within 60 s
 
 - One background thread per process sends reports over a single HTTPS connection, reconnecting after 30 idle seconds. The thread starts with the catcher, and again in each forked process, so the app's threads never start it.
 - Each network operation is limited to 5 seconds, and each attempt to 10 seconds in all, so a receiver that answers very slowly can't hold the thread for long. Looking up the receiver's address is not limited, because Python can't limit it.
-- Plain HTTP (development only) resolves the receiver's name first and connects only if the address is loopback or private (RFC 1918). Otherwise nothing is sent, and one warning is logged.
+- Plain HTTP (development only) resolves the receiver's name first and connects only to loopback or private (RFC 1918) addresses, trying each in turn. If there are none, each report is dropped at once without retrying, and one warning is logged.
 - The queue holds 100 reports; when it is full, new reports are dropped. The app's threads never wait for the network.
 - Answers are handled as the contract says. A 401 pauses sending for 5 minutes, with one warning. A 429 holds back all sending for `Retry-After`, limited to 1–60 seconds (60 if unreadable). Other 4xx, 3xx and unexpected 2xx answers drop the report. 5xx answers, timeouts and connection errors are retried after about 1 and then 4 seconds. Each report gets at most 3 attempts.
 - Dropped reports are counted in one warning every 5 minutes at most.

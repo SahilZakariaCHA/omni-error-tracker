@@ -99,7 +99,10 @@ def _timestamp() -> str:
 
 def _seen_recently(exc: BaseException) -> bool:
     now = _clock()
-    # list() copies the deque in one step, so another thread adding to it can't interfere.
+    # list() copies the deque without releasing the GIL, so other threads can't change it
+    # meanwhile. A garbage-collection finaliser that runs during the copy and reports an
+    # error could, though: the copy then fails, capture_exception() catches that, and this
+    # one report is lost. That needs a finaliser that logs errors, so it is rare.
     for reported_at, held in list(_recent):
         target = held() if isinstance(held, weakref.ref) else held
         if target is exc and now - reported_at < _REPEAT_SECONDS:

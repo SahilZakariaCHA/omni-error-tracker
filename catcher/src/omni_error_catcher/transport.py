@@ -42,6 +42,8 @@ class Answer:
     status: int | None
     """None for a timeout, a connection error or an answer that isn't HTTP."""
     retry_after: str | None = None
+    final: bool = False
+    """True when trying again can't help, so the report is dropped at once."""
 
 
 class PlainHttpRefused(OSError):
@@ -90,7 +92,7 @@ class Transport:
         except PlainHttpRefused:
             self.close()
             self._warn_about_plain_http()
-            return Answer(None)
+            return Answer(None, final=True)
         except (OSError, http.client.HTTPException, ValueError):
             # The reason is dropped on purpose: the text can hold the host name or headers.
             self.close()
@@ -129,23 +131,37 @@ class Transport:
             context = ssl.create_default_context()
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             connection = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
-        else:
-            connection = self._open(self._local_address())
-            connection.timeout = timeout
-        connection.connect()
-        return connection
+            connection.connect()
+            return connection
+        return self._connect_plain(deadline)
+
+    def _connect_plain(self, deadline: float) -> http.client.HTTPConnection:
+        """Connect to the first local address that answers, never to any other."""
+        error: OSError | None = None
+        for address in self._local_addresses():
+            connection = self._open(address)
+            connection.timeout = _remaining(deadline, self._timeout)
+            try:
+                connection.connect()
+            except OSError as failure:
+                connection.close()
+                error = failure
+                continue
+            return connection
+        raise error or OSError("no address")
 
     def _open(self, address: str) -> http.client.HTTPConnection:
         """A plain connection to an address that has already been checked."""
         return http.client.HTTPConnection(address, self._config.port)
 
-    def _local_address(self) -> str:
-        """Resolve the receiver's name, and refuse it unless the address is local."""
+    def _local_addresses(self) -> list[str]:
+        """Resolve the receiver's name, keeping only loopback and private addresses."""
         found = self._resolve(self._config.host, self._config.port, type=socket.SOCK_STREAM)
-        address = str(found[0][4][0]) if found else ""
-        if not is_local_address(address):
+        addresses = [str(entry[4][0]) for entry in found]
+        local = [address for address in dict.fromkeys(addresses) if is_local_address(address)]
+        if not local:
             raise PlainHttpRefused
-        return address
+        return local
 
     def _headers_for(self) -> dict[str, str]:
         if self._config.use_tls:
@@ -191,12 +207,17 @@ class _DeadlineSocket:
         self._limit = limit
 
     def makefile(self, _mode: str) -> io.BufferedReader:
-        return io.BufferedReader(_DeadlineReader(self._sock, self._deadline, self._limit))
+        # The socket's own reader keeps the socket open until the answer has been read,
+        # even if http.client closes the connection first, as it does for
+        # "Connection: close". This only adds the time limit around it.
+        raw = self._sock.makefile("rb", buffering=0)
+        return io.BufferedReader(_DeadlineReader(raw, self._sock, self._deadline, self._limit))
 
 
 class _DeadlineReader(io.RawIOBase):
-    def __init__(self, sock: socket.socket, deadline: float, limit: float) -> None:
+    def __init__(self, raw: Any, sock: socket.socket, deadline: float, limit: float) -> None:
         super().__init__()
+        self._raw = raw
         self._sock = sock
         self._deadline = deadline
         self._limit = limit
@@ -206,4 +227,9 @@ class _DeadlineReader(io.RawIOBase):
 
     def readinto(self, buffer: Any) -> int:
         self._sock.settimeout(_remaining(self._deadline, self._limit))
-        return self._sock.recv_into(buffer)
+        return self._raw.readinto(buffer)
+
+    def close(self) -> None:
+        if not self.closed:
+            self._raw.close()
+        super().close()

@@ -257,8 +257,9 @@ def test_plain_http_to_other_addresses_is_refused(
 
     transport = Transport(plain_config(80, "receiver.example.com"), resolve=resolve)
     transport._open = connected.append  # type: ignore[method-assign]
-    assert transport.send(body()).status is None
-    assert transport.send(body()).status is None
+    for _ in range(2):
+        answer = transport.send(body())
+        assert (answer.status, answer.final) == (None, True)
     assert connected == []
     warnings_logged = [r.getMessage() for r in caplog.records]
     assert len(warnings_logged) == 1
@@ -286,3 +287,45 @@ def test_plain_http_to_other_addresses_is_refused(
 )
 def test_which_addresses_count_as_local(address: str, allowed: bool) -> None:
     assert is_local_address(address) is allowed
+
+
+def closing_server(server: socket.socket, status: bytes = b"202 Accepted") -> None:
+    """Answers once with Connection: close, sending the body a moment after the headers."""
+    connection, _ = server.accept()
+    with connection:
+        connection.recv(65536)
+        head = b"HTTP/1.1 " + status + b"\r\nConnection: close\r\nContent-Length: 4\r\n\r\n"
+        connection.sendall(head)
+        time.sleep(0.3)
+        connection.sendall(b"okay")
+
+
+@pytest.mark.parametrize(("status", "expected"), [(b"202 Accepted", 202), (b"429 Slow", 429)])
+def test_answer_that_closes_the_connection_is_read(status: bytes, expected: int) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        thread = threading.Thread(target=closing_server, args=(server, status))
+        thread.start()
+        transport = Transport(plain_config(server.getsockname()[1], "127.0.0.1"))
+        assert transport.send(body()).status == expected
+        thread.join()
+
+
+def test_plain_http_tries_each_local_address() -> None:
+    """localhost can resolve to ::1 first while the receiver listens on IPv4 only."""
+    with MockReceiver() as plain:
+
+        def resolve(*_args: object, **_kwargs: object) -> list:
+            stream = socket.SOCK_STREAM
+            return [
+                (socket.AF_INET, stream, 6, "", ("203.0.113.5", plain.port)),
+                (socket.AF_INET6, stream, 6, "", ("::1", plain.port, 0, 0)),
+                (socket.AF_INET, stream, 6, "", ("127.0.0.1", plain.port)),
+            ]
+
+        opened: list[str] = []
+        transport = Transport(plain_config(plain.port), resolve=resolve)
+        real_open = transport._open
+        transport._open = lambda address: opened.append(address) or real_open(address)  # type: ignore[method-assign]
+        assert transport.send(body()).status == 202
+        assert opened == ["::1", "127.0.0.1"]
+        transport.close()

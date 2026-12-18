@@ -44,7 +44,7 @@ def test_finds_this_interpreter_and_symlinked_projects(tmp_path: Path) -> None:
     assert locate(__import__("json").__file__, roots) == ("json/__init__.py", False)
 
 
-@pytest.mark.parametrize("root", [None, "/", "/home/jane", "relative"])
+@pytest.mark.parametrize("root", [None, "/", "/home", "/mnt/c/Users", "relative"])
 def test_unusable_project_root_gives_no_project(root: str | None) -> None:
     assert find_roots(root).project == ()
 
@@ -59,3 +59,15 @@ def test_package_folders_on_the_import_path_are_library_roots(
     roots = find_roots(None)
     assert locate(f"{layered}/requests/api.py", roots) == ("requests/api.py", False)
     assert locate(f"{elsewhere}/x.py", roots) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("root", "path"),
+    [
+        ("/home/jane", "/home/jane/billing/views.py"),
+        ("/Users/jane", "/Users/jane/billing/views.py"),
+        ("/mnt/c/Users/jane", "/mnt/c/Users/jane/billing/views.py"),
+    ],
+)
+def test_a_user_folder_as_project_root_hides_the_name(root: str, path: str) -> None:
+    assert locate(path, find_roots(root)) == ("billing/views.py", True)

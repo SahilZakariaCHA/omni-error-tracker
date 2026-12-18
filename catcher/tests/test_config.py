@@ -65,14 +65,15 @@ def test_missing_setting_is_named(name: str, value: str | None) -> None:
         ("OMNI_ERROR_PROJECT_ROOT", "relative/folder"),
         ("OMNI_ERROR_PROJECT_ROOT", "/"),
         ("OMNI_ERROR_PROJECT_ROOT", "/home"),
-        ("OMNI_ERROR_PROJECT_ROOT", "/home/jane"),
-        ("OMNI_ERROR_PROJECT_ROOT", "/Users/jane/"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/home/"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/Users"),
         ("OMNI_ERROR_PROJECT_ROOT", "/root"),
-        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c"),
-        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c/Users"),
-        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c/Users/jane"),
-        ("OMNI_ERROR_PROJECT_ROOT", "/var/home/jane"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/var/home"),
         ("OMNI_ERROR_PROJECT_ROOT", "/usr/home"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/D/"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c/Users"),
     ],
 )
 def test_invalid_setting_is_named_but_its_value_is_not(name: str, value: str) -> None:
@@ -94,9 +95,25 @@ def test_plain_http_is_allowed_in_development_only() -> None:
 
 
 @pytest.mark.parametrize(
-    "root", ["/home/jane/app", "/mnt/c/Users/jane/app", "/root/app", "/srv/app", "/app"]
+    "root",
+    [
+        # A single user's folder: it is stripped from every path, so the name never shows.
+        "/home/jane",
+        "/home/app",
+        "/Users/jane",
+        "/mnt/c/Users/jane",
+        "/var/home/jane",
+        # Deployment folders, including ones under /mnt that aren't Windows drives.
+        "/mnt/app",
+        "/mnt/efs",
+        "/mnt/c/projects",
+        "/home/jane/app",
+        "/root/app",
+        "/srv/app",
+        "/app",
+    ],
 )
-def test_project_folders_below_a_home_are_fine(root: str) -> None:
+def test_usable_project_roots(root: str) -> None:
     config = load_config({**GOOD, "OMNI_ERROR_PROJECT_ROOT": root})
     assert config is not None
     assert config.project_root == root

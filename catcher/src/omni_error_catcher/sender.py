@@ -232,6 +232,8 @@ class Sender:
 
 
 def _is_retryable(answer: Answer) -> bool:
+    if answer.final:
+        return False
     return answer.status is None or answer.status == 429 or answer.status >= 500
 
 
