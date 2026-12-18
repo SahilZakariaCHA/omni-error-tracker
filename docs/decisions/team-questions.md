@@ -1,6 +1,6 @@
 # Questions for the team: connecting, database, protocol
 
-Date: 2026-12-18. Three topics I'd like the team's advice on before steps 3 and 4. For each: my recommendation, the evidence, and the questions I need answered. Detail is in [the system design](../design/system-design.md) and [the Postgres hosting comparison](postgres-hosting.md).
+Date: 2026-12-18. Three topics I'd like the team's advice on before steps 3 and 4. For each: my recommendation, the evidence, and the questions I need answered. Detail is in the system design (`docs/design/system-design.md`) and the Postgres hosting comparison (`docs/decisions/postgres-hosting.md`).
 
 ## 1. Connecting: how apps reach the receiver
 
@@ -8,8 +8,9 @@ Date: 2026-12-18. Three topics I'd like the team's advice on before steps 3 and 
 
 **Evidence**
 
-- Some apps run on Railway. An internal ALB inside our AWS VPC can't be reached from Railway, so an internal-only receiver would leave those apps unable to report.
-- The endpoint exposes very little. It accepts one URL, needs a per-app, per-environment key, gives the same 401 for every bad key, rate-limits each key and caps reports at 32 KB. Reports carry no PHI by design, and the catcher refuses plain HTTP outside local development.
+- Some apps may still run on Railway during the migration. An internal ALB inside our AWS VPC can't be reached from Railway, so an internal-only receiver would leave those apps unable to report.
+- The endpoint exposes very little. It accepts one URL, needs a per-app, per-environment key, gives the same 401 for every bad key, rate-limits each key and caps reports at 32 KB. Reports are designed to carry no PHI and are scrubbed by both the catcher and the receiver. One known gap remains (names inside code identifiers), recorded for the step 9 compliance review. The catcher refuses plain HTTP outside local development.
+- A firewall (for example AWS WAF) can sit in front of the public endpoint if IT wants.
 - The catcher needs no change either way. It only needs a reachable HTTPS address in `OMNI_ERROR_URL`.
 - A separate service scales on its own, so an error storm can't slow the screens. Inside the Omni Sentry App it would share that app's capacity and deploys. The code is the same either way.
 
@@ -25,7 +26,7 @@ Date: 2026-12-18. Three topics I'd like the team's advice on before steps 3 and 
 
 **Recommendation (provisional).** Postgres on a dedicated EC2 instance with encrypted storage, point-in-time backups to S3 and daily snapshots. This is option C in the comparison. Add a standby later if our recovery targets need one.
 
-**Evidence** (from [postgres-hosting.md](postgres-hosting.md); costs are estimates for us-east-1)
+**Evidence** (from `docs/decisions/postgres-hosting.md`; costs are estimates for us-east-1)
 
 | Option | Cost a month (10k / 100k / 1M reports a day) | Who runs it |
 |---|---|---|
@@ -35,7 +36,7 @@ Date: 2026-12-18. Three topics I'd like the team's advice on before steps 3 and 
 | D. Aurora | ~$50–90 / $105 / $330 | Mostly AWS, but it's part of RDS |
 | E. Existing Omni Postgres | ~$0 extra, unknown at high volume | Its owners; shared outages and possible PHI next door |
 
-- Self-managed options (A and C) cost about 1–2 weeks of setup and a few hours a month. That is significant for one developer on a 10–14 week plan.
+- Self-managed options (A and C) cost about 1–2 weeks of setup (my estimate) and a few hours a month. That is significant for one developer on a 10–14 week plan.
 - Whichever option we choose, the 6-year audit log is kept by daily exports to S3 with Object Lock. Database backups alone don't keep anything that long.
 
 **Questions**
@@ -48,7 +49,7 @@ Date: 2026-12-18. Three topics I'd like the team's advice on before steps 3 and 
 
 **Recommendation.** Keep HTTPS (HTTP/1.1, TLS 1.2+) with one reused connection per process, as decided. The v1 contract and the catcher are already built on it.
 
-**Evidence.** A benchmark sent 100,000 fake reports per protocol, with 1 and 10 senders at a time ([results](protocol-benchmark/results_100k.json), [new-connection run](protocol-benchmark/results_noreuse_10k.json), [script](protocol-benchmark/bench.py)). It ran on WSL with zero errors.
+**Evidence.** A benchmark sent 100,000 fake reports per protocol, with 1 and 10 senders at a time (results in `docs/decisions/protocol-benchmark/results_100k.json`, the new-connection run in `docs/decisions/protocol-benchmark/results_noreuse_10k.json`, script in `docs/decisions/protocol-benchmark/bench.py`). It ran on WSL with zero errors.
 
 | Finding (1 sender unless stated) | Result |
 |---|---|
