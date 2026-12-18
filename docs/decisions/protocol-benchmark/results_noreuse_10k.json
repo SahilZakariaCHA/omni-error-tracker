@@ -1,0 +1,30 @@
+[
+  {
+    "protocol": "h1-noreuse",
+    "concurrency": 1,
+    "sent": 10000,
+    "errors": 0,
+    "reports_per_sec": 164.8378023052115,
+    "p50_ms": 5.708990000130143,
+    "p95_ms": 8.139911799617039,
+    "p99_ms": 9.050126260372053,
+    "mean_ms": 6.062664780700652,
+    "bytes_per_report": 5756.892,
+    "client_cpu_us_per_report": 4557.3320934,
+    "server_cpu_us_per_report": 3393.0
+  },
+  {
+    "protocol": "h1-noreuse",
+    "concurrency": 10,
+    "sent": 10000,
+    "errors": 0,
+    "reports_per_sec": 304.0945330379126,
+    "p50_ms": 30.581387000438554,
+    "p95_ms": 39.2255006999221,
+    "p99_ms": 61.32675102021497,
+    "mean_ms": 32.87094032860259,
+    "bytes_per_report": 5756.928,
+    "client_cpu_us_per_report": 3211.2522360999997,
+    "server_cpu_us_per_report": 2451.0000000000005
+  }
+]
