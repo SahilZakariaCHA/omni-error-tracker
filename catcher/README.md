@@ -19,14 +19,14 @@ MIDDLEWARE = ["omni_error_catcher.middleware.route_middleware", ...]  # first is
 
 The middleware only lets errors that are logged, rather than raised, carry their route. Without it, they are sent with `route: null`.
 
-Supported: Python 3.10+, Django 4.2+, Celery 5.3+, with gunicorn (sync workers, with or without `--preload`) and Celery's prefork pool. gevent, eventlet and uWSGI are untested.
+Supported: Python 3.10+, Django 4.2+, Celery 5.3+, with gunicorn (sync workers, with or without `--preload`) and Celery's prefork pool. gevent, eventlet and uWSGI are untested (see Known limits).
 
 ## Settings
 
 | Variable | Value |
 |---|---|
 | `OMNI_ERROR_ENABLED` | `true` or `false` (also `1`/`0`, `yes`/`no`, `on`/`off`) |
-| `OMNI_ERROR_URL` | Receiver origin only, such as `https://errors.example.com`. Plain `http` only when the environment is `development` |
+| `OMNI_ERROR_URL` | Receiver origin only, such as `https://errors.example.com`. Plain `http` only when the environment is `development`, and only to a loopback or private (RFC 1918) address |
 | `OMNI_ERROR_KEY` | The app key for this app and environment |
 | `OMNI_ERROR_APP` | Lowercase name with hyphens, matching the key |
 | `OMNI_ERROR_ENVIRONMENT` | `production`, `staging` or `development`, matching the key |
@@ -34,7 +34,7 @@ Supported: Python 3.10+, Django 4.2+, Celery 5.3+, with gunicorn (sync workers, 
 
 If a setting is missing or invalid, the catcher stays off and logs one warning per process naming the variable, never its value. The app runs normally. `OMNI_ERROR_ENABLED=false` switches it off without a warning.
 
-If no project root is usable, the catcher still runs, but app files are sent as `<redacted>`, which makes grouping worse. `/`, `/home` and a bare home folder such as `/home/jane` are refused, because they would leave usernames in paths.
+If no project root is usable, the catcher still runs, but app files are sent as `<redacted>`, which makes grouping worse. Home folders and the folders that hold them are refused, because they would leave usernames in paths: `/`, `/root`, `/home`, `/Users`, `/var/home`, `/usr/home`, `/mnt/<drive>`, `/mnt/<drive>/Users`, and any single user's folder under them, such as `/home/jane`. A project inside one, such as `/home/jane/app`, is fine.
 
 ## What is reported
 
@@ -51,7 +51,7 @@ These are not reported:
 - `django.security.*` records, which are mostly bots sending bad Host headers.
 - Errors logged without an exception, because only their message would be left.
 
-An exception that is reported and then raised or logged again within 60 seconds is sent once. Celery retries are not reported.
+An exception object that is reported and then raised or logged again within 60 seconds is sent once, as when code logs an error and re-raises it. The catcher never changes the app's exceptions: it remembers recent ones itself. Custom exception classes are held by weak reference only. Built-in ones such as `ValueError` can't be, so the last 8 reported are kept in memory until newer errors replace them. Celery retries are not reported.
 
 **Loggers that don't propagate** (`"propagate": False` in `LOGGING`) never reach the root logger. Add the handler to them:
 
@@ -64,13 +64,22 @@ An exception that is reported and then raised or logged again within 60 seconds 
 
 ## Sending
 
-- One background thread per process sends reports over a single HTTPS connection, reconnecting after 30 idle seconds.
+- One background thread per process sends reports over a single HTTPS connection, reconnecting after 30 idle seconds. The thread starts with the catcher, and again in each forked process, so the app's threads never start it.
+- Each network operation is limited to 5 seconds, and each attempt to 10 seconds in all, so a receiver that answers very slowly can't hold the thread for long. Looking up the receiver's address is not limited, because Python can't limit it.
+- Plain HTTP (development only) resolves the receiver's name first and connects only if the address is loopback or private (RFC 1918). Otherwise nothing is sent, and one warning is logged.
 - The queue holds 100 reports; when it is full, new reports are dropped. The app's threads never wait for the network.
 - Answers are handled as the contract says. A 401 pauses sending for 5 minutes, with one warning. A 429 holds back all sending for `Retry-After`, limited to 1–60 seconds (60 if unreadable). Other 4xx, 3xx and unexpected 2xx answers drop the report. 5xx answers, timeouts and connection errors are retried after about 1 and then 4 seconds. Each report gets at most 3 attempts.
 - Dropped reports are counted in one warning every 5 minutes at most.
-- On shutdown, queued reports get up to 2 seconds to be sent: through `atexit`, and through Celery's shutdown signals for pool processes, which skip `atexit`.
+- On shutdown, queued reports get up to 2 seconds to be sent: through `atexit`, and through Celery's shutdown signals for pool processes, which skip `atexit`. This flush is final: from then on, a failed report is dropped instead of retried, and a pause or `Retry-After` ends the sending.
 - A forked process (gunicorn worker, Celery pool process) starts with its own empty queue, thread and connection.
 - Warnings use the `omni_error_catcher` logger and are fixed text, never an exception message, a response body or a setting's value. The catcher never reports its own errors.
+
+## Known limits
+
+- **gevent and eventlet are untested.** The catcher uses a real thread and `queue.SimpleQueue`, which must be monkey-patched before the catcher starts. Treat these workers as unsupported until they have been tested.
+- **A 429 on the last attempt still waits.** The contract counts 429s as attempts, so the third one drops the report, but the wait for `Retry-After` (up to 60 seconds) still applies before the next report is sent, because the limit is per key. Only the background thread waits.
+- **Address lookup isn't time-limited.** A slow DNS server can hold up sending, though never the app.
+- **Built-in exceptions are kept briefly.** Up to 8 recently reported built-in exceptions stay in memory, with their frames, until newer errors replace them (see What is reported).
 
 ## Readings of the contract
 

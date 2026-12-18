@@ -23,8 +23,11 @@ _OFF = frozenset({"false", "0", "no", "off"})
 _KEY_FORMAT = re.compile(r"[\x21-\x7e]{1,256}")
 _HOST_FORMAT = re.compile(r"[A-Za-z0-9._:-]+")
 # Stripping one of these would leave usernames in the reported paths, or count
-# everything in someone's home folder as project code.
-_TOO_BROAD = re.compile(r"/|/(?:home|Users)(?:/[^/]+)?")
+# everything in someone's home folder as project code. Same folders as the contract's
+# home_directory scrub rule, plus the Windows drives WSL mounts under /mnt.
+_TOO_BROAD = re.compile(
+    r"/|/root|/mnt(?:/[^/]+)?|/(?:home|Users|var/home|usr/home|mnt/[^/]+/Users)(?:/[^/]+)?"
+)
 
 
 class ConfigError(Exception):

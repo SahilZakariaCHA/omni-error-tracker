@@ -1,62 +1,54 @@
 """Copies what a report needs out of an exception, on the app's thread, then queues it.
 
 Only type names, file paths, function names and line numbers are copied. The exception,
-its message, frames and local variables are never kept or queued.
+its message, frames and local variables are never queued. Exceptions are never changed.
 """
 
 import time
 import uuid
+import weakref
+from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
 
-from .config import Config
-from .paths import Roots
 from .report import Captured, RawFrame
 from .sender import Sender
 
+SHUTDOWN_FLUSH_SECONDS = 2.0
 # Seconds during which the same exception object counts as already reported. Django and
 # Celery log the errors they signal, and app code often logs an error and then re-raises it.
 _REPEAT_SECONDS = 60.0
-_MARK = "_omni_error_catcher_reported_at"
+# Built-in exceptions such as ValueError refuse weak references, so the last few reported
+# are held directly. Otherwise a new exception at a reused memory address could be taken
+# for an old one. This keeps at most this many alive, until newer errors replace them.
+_RECENT_LIMIT = 8
 _clock = time.monotonic
 
-
-@dataclass(frozen=True)
-class _Active:
-    config: Config
-    roots: Roots
-    sender: Sender
-
-
-_active: _Active | None = None
+_sender: Sender | None = None
+_recent: "deque[tuple[float, Any]]" = deque(maxlen=_RECENT_LIMIT)
 current_task_name: Callable[[], str | None] = lambda: None
 """Replaced by the Celery hooks, so errors logged inside a task carry its name."""
 
 
-def activate(config: Config, roots: Roots, sender: Sender) -> None:
-    global _active
-    _active = _Active(config, roots, sender)
+def activate(sender: Sender) -> None:
+    global _sender
+    _sender = sender
 
 
 def deactivate() -> None:
-    global _active, current_task_name
-    _active, current_task_name = None, lambda: None
+    global _sender, current_task_name
+    _sender, current_task_name = None, lambda: None
+    _recent.clear()
 
 
 def is_active() -> bool:
-    return _active is not None
-
-
-def roots() -> Roots:
-    if _active is None:
-        raise RuntimeError("The catcher is not running")
-    return _active.roots
+    return _sender is not None
 
 
 def flush(timeout: float) -> bool:
-    active = _active
-    return True if active is None else active.sender.flush(timeout)
+    sender = _sender
+    return True if sender is None else sender.flush(timeout)
 
 
 def capture_exception(
@@ -64,10 +56,10 @@ def capture_exception(
 ) -> None:
     """Queue a report about exc. Never raises and never waits."""
     try:
-        active = _active
-        if active is None or active.sender.is_sending() or _seen_recently(exc):
+        sender = _sender
+        if sender is None or sender.is_sending() or _seen_recently(exc):
             return
-        if not active.sender.has_room():
+        if not sender.has_room():
             return
         captured = Captured(
             error_type=_error_type(type(exc)),
@@ -77,10 +69,9 @@ def capture_exception(
             timestamp=_timestamp(),
             frames=_frames(exc),
         )
-        if active.sender.submit(captured):
-            _mark(exc)
-    except Exception:  # noqa: BLE001, S110
-        # A fault in the catcher must never become the app's problem.
+        if sender.submit(captured):
+            _remember(exc)
+    except Exception:  # noqa: BLE001, S110 - a fault in the catcher must never reach the app
         pass
 
 
@@ -102,19 +93,23 @@ def _frames(exc: BaseException) -> tuple[RawFrame, ...]:
 
 
 def _timestamp() -> str:
-    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")  # noqa: UP017
+    now = datetime.now(UTC).isoformat(timespec="milliseconds")
     return now.replace("+00:00", "Z")
 
 
 def _seen_recently(exc: BaseException) -> bool:
-    reported_at = vars(exc).get(_MARK)
-    return isinstance(reported_at, float) and _clock() - reported_at < _REPEAT_SECONDS
+    now = _clock()
+    # list() copies the deque in one step, so another thread adding to it can't interfere.
+    for reported_at, held in list(_recent):
+        target = held() if isinstance(held, weakref.ref) else held
+        if target is exc and now - reported_at < _REPEAT_SECONDS:
+            return True
+    return False
 
 
-def _mark(exc: BaseException) -> None:
+def _remember(exc: BaseException) -> None:
     try:
-        # Written to __dict__ directly, so exceptions that block attributes still take it.
-        vars(exc)[_MARK] = _clock()
-    except Exception:  # noqa: BLE001, S110
-        # Without the mark, the worst case is one duplicate report.
-        pass
+        held: Any = weakref.ref(exc)
+    except TypeError:
+        held = exc
+    _recent.append((_clock(), held))

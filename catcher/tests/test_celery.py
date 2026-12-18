@@ -131,6 +131,15 @@ def test_failure_signal_outside_an_exception_handler(catcher: Catcher) -> None:
     )
 
 
+def test_failure_signal_without_an_exception_reports_nothing(catcher: Catcher) -> None:
+    task = app.task(name="records.tasks.empty")(nothing)
+    try:
+        raise ValueError("unrelated")
+    except ValueError:
+        signals.task_failure.send(sender=task, task_id="1", exception=None)
+    catcher.reports(0)
+
+
 def test_unnamed_task_is_reported_as_unknown(catcher: Catcher) -> None:
     try:
         raise ValueError
@@ -165,7 +174,7 @@ def test_worker_shutdown_flushes(
     calls: list[float] = []
     monkeypatch.setattr(capture, "flush", calls.append)
     signal.send(sender=None, pid=1, exitcode=0)
-    assert calls == [2.0]
+    assert calls == [capture.SHUTDOWN_FLUSH_SECONDS]
 
 
 def test_hooks_are_removed_on_uninstall(receiver: MockReceiver) -> None:

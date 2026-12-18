@@ -9,7 +9,6 @@ from typing import Any
 
 from . import capture, log_handler
 
-SHUTDOWN_FLUSH_SECONDS = 2.0
 _UID = "omni_error_catcher"
 
 
@@ -68,12 +67,12 @@ def _original_exception(sent: Any) -> BaseException | None:
     If it can't be pickled, Celery sends a parent class or a wrapper instead, but it is
     still the one being handled, with the same traceback.
     """
+    if not isinstance(sent, BaseException):
+        return None
     live = sys.exc_info()[1]
-    if live is not None and (
-        sent is None or sent is live or getattr(sent, "__traceback__", None) is live.__traceback__
-    ):
+    if live is not None and (sent is live or sent.__traceback__ is live.__traceback__):
         return live
-    return sent if isinstance(sent, BaseException) else None
+    return sent
 
 
 def _current_task_name() -> str | None:
@@ -107,6 +106,6 @@ def _reattach(**_: Any) -> None:
 
 def _flush(**_: Any) -> None:
     try:
-        capture.flush(SHUTDOWN_FLUSH_SECONDS)
+        capture.flush(capture.SHUTDOWN_FLUSH_SECONDS)
     except Exception:  # noqa: BLE001, S110
         pass

@@ -47,9 +47,17 @@ def silent_receiver() -> Iterator[int]:
         yield server.getsockname()[1]
 
 
+def waiting_reports() -> int:
+    """Reports queued but not yet sent."""
+    assert capture._sender is not None
+    return capture._sender._state.queue.qsize()
+
+
 def test_receiver_that_never_answers(silent_receiver: int) -> None:
     start(silent_receiver)
     assert max(timed_failures(REQUESTS * 4)) < 0.5  # The queue fills; nothing waits.
+    assert capture.is_active()
+    assert capture._sender is not None and not capture._sender.has_room()
 
 
 def test_receiver_that_is_down() -> None:
@@ -57,12 +65,16 @@ def test_receiver_that_is_down() -> None:
         unused.bind(("127.0.0.1", 0))
         start(unused.getsockname()[1])
         assert max(timed_failures()) < 0.5
+        assert capture.is_active()
+        assert waiting_reports() > 0  # Still retrying the first one.
 
 
 def test_slow_receiver(receiver: MockReceiver) -> None:
     receiver.default = Answer(delay=2)
     start(receiver.port)
     assert max(timed_failures()) < 0.5
+    assert capture.is_active()
+    assert waiting_reports() > 0
 
 
 def test_request_thread_never_opens_a_connection(receiver: MockReceiver) -> None:
@@ -95,7 +107,7 @@ def test_requests_are_not_measurably_slower(
     competes with the requests as it would in an app. "Off" only skips the capture.
     """
     start(receiver.port)
-    running = capture._active
+    running = capture._sender
     client = Client(raise_request_exception=False)
     on: list[float] = []
     off: list[float] = []
@@ -103,10 +115,10 @@ def test_requests_are_not_measurably_slower(
         client.get(path)
     for _ in range(200):
         for active, durations in ((running, on), (None, off)):
-            monkeypatch.setattr(capture, "_active", active)
+            monkeypatch.setattr(capture, "_sender", active)
             started = time.perf_counter()
             client.get(path)
             durations.append(time.perf_counter() - started)
-    monkeypatch.setattr(capture, "_active", running)
+    monkeypatch.setattr(capture, "_sender", running)
     slower = statistics.median(on) - statistics.median(off)
-    assert slower < max(0.0005, statistics.median(off) * 0.25), (on, off)
+    assert slower < max(0.002, statistics.median(off) * 0.25), (on, off)

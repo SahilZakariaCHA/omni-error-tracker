@@ -5,7 +5,6 @@ import signal
 import socket
 import subprocess
 import sys
-import time
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
@@ -45,20 +44,30 @@ def get(url: str) -> int:
         return error.code
 
 
+class Server:
+    def __init__(self, process: subprocess.Popen, url: str) -> None:
+        self.process = process
+        self.url = url
+
+    def stop(self) -> None:
+        """Stop gracefully, so every worker flushes its reports before exiting."""
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+        self.process.wait(timeout=20)
+
+
 @pytest.fixture(params=[False, True], ids=["no_preload", "preload"])
-def gunicorn(request: pytest.FixtureRequest, server_env: dict[str, str]) -> Iterator[str]:
+def gunicorn(request: pytest.FixtureRequest, server_env: dict[str, str]) -> Iterator[Server]:
     port = free_port()
     command = [str(BIN / "gunicorn"), "server_wsgi:application", "--bind", f"127.0.0.1:{port}"]
     command += ["--workers", "3", "--graceful-timeout", "10", "--log-level", "warning"]
     command += ["--preload"] if request.param else []
-    process = subprocess.Popen(command, env=server_env, cwd=TESTS)
-    url = f"http://127.0.0.1:{port}"
+    server = Server(subprocess.Popen(command, env=server_env, cwd=TESTS), f"http://127.0.0.1:{port}")
     try:
-        wait_until(lambda: _answers(url), timeout=20)
-        yield url
+        wait_until(lambda: _answers(server.url), timeout=20)
+        yield server
     finally:
-        process.send_signal(signal.SIGTERM)
-        process.wait(timeout=20)
+        server.stop()
 
 
 def _answers(url: str) -> bool:
@@ -69,14 +78,15 @@ def _answers(url: str) -> bool:
 
 
 def test_gunicorn_workers_report_every_error_once(
-    gunicorn: str, receiver: MockReceiver
+    gunicorn: Server, receiver: MockReceiver
 ) -> None:
     for _ in range(12):
-        assert get(f"{gunicorn}/fail/") == 500
+        assert get(f"{gunicorn.url}/fail/") == 500
     for _ in range(4):
-        assert get(f"{gunicorn}/log/") == 200
-    received = receiver.wait_for(16, timeout=20)
-    time.sleep(0.3)
+        assert get(f"{gunicorn.url}/log/") == 200
+    receiver.wait_for(16, timeout=20)
+    gunicorn.stop()  # Anything still queued anywhere, a late duplicate included, is sent now.
+    received = receiver.received
     reports = [r.report for r in received]
     assert len(reports) == 16
     assert len({r["event_id"] for r in reports}) == 16

@@ -87,12 +87,20 @@ class Sender:
         self._ensure_thread(state)
         return True
 
+    def start(self) -> None:
+        """Start the thread now, so the app's threads never have to."""
+        self._ensure_thread(self._current_state())
+
     def is_sending(self) -> bool:
         """Whether the calling thread is this sender's own."""
         return threading.get_ident() == self._state.thread_id
 
     def flush(self, timeout: float) -> bool:
-        """Finish what is queued before the process exits, without waiting to retry."""
+        """Finish what is queued before the process exits, without waiting to retry.
+
+        This is final: from then on, failed reports are dropped instead of retried, and a
+        pause or Retry-After ends the sending. Call it only when the process is exiting.
+        """
         state = self._current_state()
         state.closing.set()
         if state.thread is None and state.queue.empty():
@@ -106,7 +114,10 @@ class Sender:
 
     def reset_after_fork(self) -> None:
         """Start clean in a forked child. The parent sends whatever was queued."""
+        was_running = self._state.thread is not None
         self._state = _State()
+        if was_running:
+            self.start()
 
     def _current_state(self) -> _State:
         # The fork hook normally does this. The check covers servers that fork in C.
@@ -129,6 +140,7 @@ class Sender:
                 state.thread = thread
         except RuntimeError:
             # No thread available, or Python is shutting down. The next report tries again.
+            # Normally the thread was started with the catcher, so this is rare.
             pass
         finally:
             state.start_lock.release()
@@ -169,7 +181,8 @@ class Sender:
             delay = self._delay_after(answer, attempt, is_last)
             retry = _is_retryable(answer) and not is_last
             if delay and self._wait(state.closing, delay):
-                state.dropped += 1
+                # A refused key has had its own warning.
+                state.dropped += answer.status != 401
                 return False
             if not retry:
                 break
@@ -231,7 +244,10 @@ def _retry_after(header: str | None) -> int:
 
 def _reset_senders() -> None:
     for sender in list(_senders):
-        sender.reset_after_fork()
+        try:
+            sender.reset_after_fork()
+        except Exception:  # noqa: BLE001, S110 - a fork must never fail because of the catcher
+            pass
 
 
 if hasattr(os, "register_at_fork"):

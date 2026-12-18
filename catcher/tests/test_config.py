@@ -66,6 +66,13 @@ def test_missing_setting_is_named(name: str, value: str | None) -> None:
         ("OMNI_ERROR_PROJECT_ROOT", "/"),
         ("OMNI_ERROR_PROJECT_ROOT", "/home"),
         ("OMNI_ERROR_PROJECT_ROOT", "/home/jane"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/Users/jane/"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/root"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c/Users"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/mnt/c/Users/jane"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/var/home/jane"),
+        ("OMNI_ERROR_PROJECT_ROOT", "/usr/home"),
     ],
 )
 def test_invalid_setting_is_named_but_its_value_is_not(name: str, value: str) -> None:
@@ -84,6 +91,15 @@ def test_plain_http_is_allowed_in_development_only() -> None:
     config = load_config({**env, "OMNI_ERROR_ENVIRONMENT": "development"})
     assert config is not None
     assert (config.host, config.port, config.use_tls) == ("receiver", 8000, False)
+
+
+@pytest.mark.parametrize(
+    "root", ["/home/jane/app", "/mnt/c/Users/jane/app", "/root/app", "/srv/app", "/app"]
+)
+def test_project_folders_below_a_home_are_fine(root: str) -> None:
+    config = load_config({**GOOD, "OMNI_ERROR_PROJECT_ROOT": root})
+    assert config is not None
+    assert config.project_root == root
 
 
 def test_project_root_is_optional(tmp_path: Path) -> None:

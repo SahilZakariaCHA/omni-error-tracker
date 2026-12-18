@@ -88,11 +88,28 @@ def test_missing_project_root_warns_but_starts(
 def test_project_root_setting_wins_over_base_dir(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    from omni_error_catcher import startup
+
+    asked: list[str | None] = []
+    real = startup.find_roots
+    monkeypatch.setattr(startup, "find_roots", lambda root: asked.append(root) or real(root))
     for name, value in GOOD.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("OMNI_ERROR_PROJECT_ROOT", str(tmp_path))
     start(SimpleNamespace(BASE_DIR="/elsewhere"))
-    assert capture.roots().project[0] == str(tmp_path)
+    assert asked == [str(tmp_path)]
+
+
+def test_second_start_keeps_the_running_catcher(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    for name, value in GOOD.items():
+        monkeypatch.setenv(name, value)
+    start(SimpleNamespace(BASE_DIR=tmp_path))
+    running = capture._sender
+    start(SimpleNamespace(BASE_DIR=tmp_path))
+    assert capture._sender is running
+    assert own_warnings(caplog) == []
 
 
 def test_unexpected_failure_is_contained(
@@ -104,6 +121,7 @@ def test_unexpected_failure_is_contained(
     for name, value in GOOD.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr("omni_error_catcher.startup.find_roots", explode)
+    start(SimpleNamespace())
     start(SimpleNamespace())
     assert not capture.is_active()
     assert "Jane" not in caplog.text

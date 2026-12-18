@@ -222,3 +222,31 @@ def test_own_warnings_go_to_one_logger(caplog: pytest.LogCaptureFixture) -> None
     run(Answer(400))
     assert {r.name for r in caplog.records} == {"omni_error_catcher"}
     assert {r.levelno for r in caplog.records} == {logging.WARNING}
+
+
+def test_shutdown_during_a_401_pause_is_not_counted_as_a_drop(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transport = FakeTransport(Answer(401))
+    sender = make(transport)
+    sender.submit(ITEM)
+    wait_until(lambda: len(transport.sent) == 1)
+    assert sender.flush(5)
+    assert [r.args for r in caplog.records] == [(300,)]
+
+
+def test_start_runs_the_thread_before_any_report() -> None:
+    sender = make(FakeTransport())
+    sender.start()
+    assert sender._state.thread is not None and sender._state.thread.is_alive()
+    assert sender.flush(5)
+
+
+def test_flush_is_final() -> None:
+    """After a flush, failed reports are not retried: the process is about to exit."""
+    transport, waits = FakeTransport(DOWN, DOWN), Waits()
+    sender = make(transport, wait=waits)
+    assert sender.flush(5)
+    sender.submit(ITEM)
+    assert sender.flush(5)
+    assert len(transport.sent) == 1

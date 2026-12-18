@@ -6,13 +6,14 @@ import socket
 import threading
 import time
 import warnings
+from collections.abc import Iterator
 
 import pytest
 from contract_files import Json, load, outcome, validator
 from mock_receiver import KEY, Answer, MockReceiver, Received, wait_until
 from omni_error_catcher.config import Config
 from omni_error_catcher.sender import Sender
-from omni_error_catcher.transport import Transport
+from omni_error_catcher.transport import Transport, is_local_address
 
 PROTOCOL = load("protocol.json")
 REPORT = load("fixtures/good/request.json")
@@ -28,6 +29,10 @@ def body(number: int = 0) -> bytes:
 
 def config_for(port: int, use_tls: bool = True, host: str = "localhost") -> Config:
     return Config(host, port, use_tls, KEY, "sample-app", "production")
+
+
+def plain_config(port: int, host: str = "localhost") -> Config:
+    return Config(host, port, False, KEY, "sample-app", "development")
 
 
 def sender_for(port: int, **options: float) -> Sender:
@@ -177,12 +182,15 @@ def test_forked_child_shares_nothing_with_its_parent(receiver: MockReceiver) -> 
     for number in (1, 2, 3):
         sender.submit(body(number))
     receiver.wait_for(2)  # Report 1 is in flight, 2 and 3 are still queued.
+    parent_thread = sender._state.thread.ident
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         child = os.fork()
     if child == 0:
+        thread = sender._state.thread
+        running = thread is not None and thread.is_alive() and thread.ident != parent_thread
         sender.submit(body(99))
-        os._exit(0 if sender.flush(5) else 1)
+        os._exit(0 if sender.flush(5) and running else 1)
     assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
     assert sender.flush(5)
     wait_until(lambda: len(receiver.received) >= 5)
@@ -191,3 +199,90 @@ def test_forked_child_shares_nothing_with_its_parent(receiver: MockReceiver) -> 
     by_body = {r.body: r.connection for r in receiver.received}
     assert by_body[body(99)] not in {by_body[body(n)] for n in (0, 1, 2, 3)}
 
+
+
+@pytest.fixture
+def dripping_server() -> Iterator[int]:
+    """Answers a request with a status line, then one header byte every 50 ms for 5 seconds."""
+    stop = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def serve() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(b"HTTP/1.1 202 Accepted\r\n")
+                for _ in range(100):
+                    if stop.wait(0.05):
+                        return
+                    try:
+                        connection.sendall(b"X")
+                    except OSError:
+                        return
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        yield server.getsockname()[1]
+        stop.set()
+
+
+def test_each_attempt_has_a_total_time_limit(dripping_server: int) -> None:
+    transport = Transport(plain_config(dripping_server, "127.0.0.1"), attempt_seconds=0.3)
+    started = time.monotonic()
+    assert transport.send(body()).status is None
+    assert time.monotonic() - started < 1.5
+
+
+def test_plain_http_to_a_local_receiver(certificate: tuple) -> None:
+    with MockReceiver() as plain:
+        transport = Transport(plain_config(plain.port))
+        assert transport.send(body()).status == 202
+        assert transport.send(body()).status == 202
+        transport.close()
+        assert plain.received[0].headers["Host"] == f"localhost:{plain.port}"
+        assert plain.connections == 1
+
+
+@pytest.mark.parametrize(
+    "address", ["203.0.113.5", "8.8.8.8", "172.32.0.1", "100.64.0.1", "169.254.1.1", "fc00::1"]
+)
+def test_plain_http_to_other_addresses_is_refused(
+    address: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    connected: list[object] = []
+
+    def resolve(*_args: object, **_kwargs: object) -> list:
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        return [(family, socket.SOCK_STREAM, 6, "", (address, 80))]
+
+    transport = Transport(plain_config(80, "receiver.example.com"), resolve=resolve)
+    transport._open = connected.append  # type: ignore[method-assign]
+    assert transport.send(body()).status is None
+    assert transport.send(body()).status is None
+    assert connected == []
+    warnings_logged = [r.getMessage() for r in caplog.records]
+    assert len(warnings_logged) == 1
+    assert "plain HTTP" in warnings_logged[0]
+    assert address not in warnings_logged[0]
+
+
+@pytest.mark.parametrize(
+    ("address", "allowed"),
+    [
+        ("127.0.0.1", True),
+        ("127.8.9.10", True),
+        ("::1", True),
+        ("10.1.2.3", True),
+        ("172.16.0.1", True),
+        ("172.31.255.255", True),
+        ("192.168.1.1", True),
+        ("::ffff:10.0.0.1", True),
+        ("fe80::1%eth0", False),
+        ("172.32.0.1", False),
+        ("192.169.0.1", False),
+        ("8.8.8.8", False),
+        ("not an address", False),
+    ],
+)
+def test_which_addresses_count_as_local(address: str, allowed: bool) -> None:
+    assert is_local_address(address) is allowed

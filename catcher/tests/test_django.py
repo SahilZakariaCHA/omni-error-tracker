@@ -1,8 +1,12 @@
 """Real Django requests and log calls, through the catcher, to the mock receiver."""
 
 import asyncio
+import copy
+import gc
 import json
 import logging
+import pickle
+import weakref
 from collections.abc import Iterator
 from typing import Any
 
@@ -182,21 +186,93 @@ def test_one_report_per_failure_even_when_logged_first(catcher: Catcher) -> None
     assert (report["error_type"], report["route"]) == ("KeyError", "/patients/")
 
 
-def test_same_exception_again_after_a_minute_is_reported(
-    catcher: Catcher, monkeypatch: pytest.MonkeyPatch
+def raised(exc: BaseException) -> BaseException:
+    try:
+        raise exc
+    except BaseException as caught:  # noqa: BLE001 - any exception, as given
+        return caught
+
+
+@pytest.mark.parametrize(("seconds", "reports"), [(0, 1), (59.9, 1), (60.1, 2)])
+def test_duplicate_window_is_60_seconds(
+    seconds: float, reports: int, catcher: Catcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    error = ValueError()
-
-    def fail() -> None:
-        raise error
-
+    now = [1000.0]
+    monkeypatch.setattr(capture, "_clock", lambda: now[0])
     catcher.start()
-    django_site.behaviour["view"] = fail
-    client().get("/patients/")
-    client().get("/patients/")
-    monkeypatch.setattr(capture, "_clock", lambda: 10**9)
-    client().get("/patients/")
+    error = raised(ValueError())
+    capture.capture_exception(error)
+    now[0] += seconds
+    capture.capture_exception(error)
+    assert len(catcher.reports(reports)) == reports
+
+
+class CustomError(Exception):
+    """Unlike built-in exceptions, these accept weak references."""
+
+
+@pytest.mark.parametrize("error_class", [ValueError, CustomError])
+def test_exception_is_left_untouched(error_class: type, catcher: Catcher) -> None:
+    catcher.start()
+    error = raised(error_class("Jane Testpatient"))
+    before = dict(vars(error))
+    capture.capture_exception(error)
+    capture.capture_exception(error)
+    assert vars(error) == before
+    assert vars(pickle.loads(pickle.dumps(error))) == before
+    copied = copy.copy(error)
+    capture.capture_exception(copied)
     assert len(catcher.reports(2)) == 2
+
+
+def test_new_exceptions_are_never_mistaken_for_old_ones(catcher: Catcher) -> None:
+    """Python reuses freed memory, so a new exception often gets the old one's address.
+
+    Collecting garbage between errors frees each one, which makes reuse near certain.
+    """
+    catcher.start()
+    for _ in range(20):
+        capture.capture_exception(raised(ValueError()))
+        gc.collect()
+    assert len(catcher.reports(20)) == 20
+
+
+def test_custom_exceptions_are_not_kept_alive(catcher: Catcher) -> None:
+    catcher.start()
+    error = raised(CustomError())
+    capture.capture_exception(error)
+    reference = weakref.ref(error)
+    del error
+    gc.collect()
+    assert reference() is None
+    catcher.reports(1)
+
+
+def chained_failure(explicit: bool) -> None:
+    def lookup_record() -> None:
+        raise KeyError("Jane Testpatient")
+
+    try:
+        lookup_record()
+    except KeyError as error:
+        if explicit:
+            raise RuntimeError("Could not load") from error
+        raise RuntimeError("Could not load")
+
+
+@pytest.mark.parametrize("explicit", [True, False], ids=["raise_from", "during_handling"])
+def test_only_the_final_exception_of_a_chain_is_reported(
+    explicit: bool, catcher: Catcher, receiver: MockReceiver
+) -> None:
+    catcher.start()
+    django_site.behaviour["view"] = lambda: chained_failure(explicit)
+    assert client().get("/patients/").status_code == 500
+    (report,) = catcher.reports(1)
+    functions = [frame["function"] for frame in report["frames"]]
+    assert report["error_type"] == "RuntimeError"
+    assert functions[0] == "chained_failure"
+    assert "lookup_record" not in functions
+    assert "KeyError" not in receiver.received[0].everything
 
 
 def test_logged_error_inside_a_request_gets_the_route(catcher: Catcher) -> None:
