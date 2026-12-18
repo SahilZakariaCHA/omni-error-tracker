@@ -34,7 +34,7 @@ Supported: Python 3.10+, Django 4.2+, Celery 5.3+, with gunicorn (sync workers, 
 
 If a setting is missing or invalid, the catcher stays off and logs one warning per process naming the variable, never its value. The app runs normally. `OMNI_ERROR_ENABLED=false` switches it off without a warning.
 
-If no project root is usable, the catcher still runs, but app files are sent as `<redacted>`, which makes grouping worse. The folders that hold users' home folders are refused, because stripping one would leave the username at the start of every path: `/`, `/root`, `/mnt`, `/mnt/<drive>`, and any folder named `home` or `Users` wherever it is, such as `/home`, `/var/home`, `/mnt/c/Users` or `/Volumes/Data/Users`. Case is ignored, because WSL's Windows drives and macOS ignore it. So a project folder that is itself named `home` can't be the root; set `OMNI_ERROR_PROJECT_ROOT` to its parent. A single user's folder, such as `/home/jane` or `/home/app`, is fine: it is stripped from every path, so the name never appears. So are folders inside one, and deployment folders such as `/mnt/efs`.
+If no project root is usable, the catcher still runs, but app files are sent as `<redacted>`, which makes grouping worse. The folders that hold users' home folders are refused, because stripping one would leave the username at the start of every path: `/`, `/root`, `/mnt`, `/mnt/<drive>`, and any folder named `home` or `Users` wherever it is, such as `/home`, `/var/home`, `/mnt/c/Users` or `/Volumes/Data/Users`. Case is ignored, because WSL's Windows drives and macOS ignore it. So a project folder that is itself named `home` or `Users` can't be the root; set `OMNI_ERROR_PROJECT_ROOT` to its parent. A single user's folder, such as `/home/jane` or `/home/app`, is fine: it is stripped from every path, so the name never appears. So are folders inside one, and deployment folders such as `/mnt/efs`.
 
 ## What is reported
 
@@ -80,6 +80,9 @@ An exception object that is reported and then raised or logged again within 60 s
 - **A 429 on the last attempt still waits.** The contract counts 429s as attempts, so the third one drops the report, but the wait for `Retry-After` (up to 60 seconds) still applies before the next report is sent, because the limit is per key. Only the background thread waits.
 - **Address lookup isn't time-limited.** A slow DNS server can hold up sending, though never the app.
 - **Built-in exceptions are kept briefly.** Up to 8 recently reported built-in exceptions stay in memory, with their frames, until newer errors replace them (see What is reported).
+
+- **A project root containing a line break isn't fully checked.** A root such as `/x` + newline + `/home` passes the refused-folder check. An environment variable or `BASE_DIR` like that isn't realistic.
+- **Test helper limits (tests only).** In `test_transport.py`, the `Connection: close` test's server reads the request with no timeout and doesn't stop on a closed connection. If the transport ever broke so badly that it sent no full request, that test would hang the suite instead of failing. It also expects a `Content-Length` header, which the catcher always sends.
 
 ## Readings of the contract
 
