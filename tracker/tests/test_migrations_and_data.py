@@ -14,6 +14,8 @@ from django.conf import settings
 TRACKER = Path(__file__).resolve().parents[1]
 REPO = TRACKER.parent
 APPS_IN_UNDO_ORDER = ["access", "audit", "alerts", "errors"]
+# apps counters, app_keys revoked, audit_log (3) and audit_exports (2).
+TRIGGERS = 7
 
 
 def manage(*args: str, database: str | None = None) -> subprocess.CompletedProcess:
@@ -24,16 +26,23 @@ def manage(*args: str, database: str | None = None) -> subprocess.CompletedProce
                           capture_output=True, text=True, timeout=120)
 
 
-def admin_connection(dbname: str = "postgres") -> psycopg.Connection:
+def owner_connection(dbname: str = "postgres") -> psycopg.Connection:
     db = settings.DATABASES["default"]
     return psycopg.connect(host=db["HOST"], port=db["PORT"], dbname=dbname, user=db["USER"],
-                           password=db["PASSWORD"], autocommit=True)
+                           password=db["PASSWORD"], sslmode=db["OPTIONS"]["sslmode"], autocommit=True)
+
+
+def admin_connection(dbname: str = "postgres") -> psycopg.Connection:
+    db = settings.DATABASES["default"]
+    return psycopg.connect(host=db["HOST"], port=db["PORT"], dbname=dbname, user=os.environ["TRACKER_ADMIN_USER"],
+                           password=os.environ["TRACKER_ADMIN_PASSWORD"], sslmode=db["OPTIONS"]["sslmode"],
+                           autocommit=True)
 
 
 @pytest.fixture
 def scratch_database():
     name = f"tracker_migrations_{uuid.uuid4().hex[:8]}"
-    with admin_connection() as conn:
+    with owner_connection() as conn:
         conn.execute(f'CREATE DATABASE "{name}"')
     try:
         yield name
@@ -44,7 +53,7 @@ def scratch_database():
 
 def snapshot(database: str) -> tuple[set[str], int, int]:
     """Tables, triggers and table grants in the scratch database."""
-    with admin_connection(database) as conn:
+    with admin_connection(database) as conn:  # the admin sees every table, whoever owns it
         tables = {row[0] for row in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
         triggers = conn.execute("SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal").fetchone()[0]
         grants = conn.execute("""SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a
@@ -61,7 +70,7 @@ def migrate_ok(*args: str, database: str) -> None:
 def test_migrations_go_to_zero_and_back_twice(scratch_database: str) -> None:
     migrate_ok(database=scratch_database)
     built = snapshot(scratch_database)
-    assert len(built[0]) == 10 and built[1] == 5 and built[2] > 0
+    assert len(built[0]) == 10 and built[1] == TRIGGERS and built[2] > 0
     for _ in range(2):
         for app in APPS_IN_UNDO_ORDER:
             migrate_ok(app, "zero", database=scratch_database)
@@ -72,15 +81,39 @@ def test_migrations_go_to_zero_and_back_twice(scratch_database: str) -> None:
 
 def test_undoing_the_audit_protection_is_refused_with_rows(scratch_database: str) -> None:
     migrate_ok(database=scratch_database)
-    with admin_connection(scratch_database) as conn:
-        conn.execute("""INSERT INTO audit_log (actor_subject, actor_name, actor_role, action, object_type,
-                                               object_id, outcome, request_id)
-                        VALUES ('subject-1', 'Sample User', 'admin', 'app.create', 'app', '1', 'allowed', 'r')""")
+    with owner_connection(scratch_database) as conn, conn.transaction():
+        conn.execute("SELECT set_config('tracker.actor_subject', 'subject-1', true), "
+                     "set_config('tracker.actor_name', 'Sample User', true), "
+                     "set_config('tracker.actor_role', 'admin', true)")
+        conn.execute("""INSERT INTO audit_log (action, object_type, object_id, outcome, request_id)
+                        VALUES ('app.create', 'app', '1', 'allowed', 'r')""")
     migrate_ok("access", "zero", database=scratch_database)
     run = manage("migrate", "--no-input", "audit", "0001", database=scratch_database)
+    assert "Unapplying audit.0003" in run.stdout
     assert run.returncode != 0
     assert "audit_log holds rows" in run.stderr
-    assert snapshot(scratch_database)[1] == 5
+    assert snapshot(scratch_database)[1] == TRIGGERS
+
+
+def test_secure_database_command(scratch_database: str) -> None:
+    """Refuses while the migration role owns the database; then hands the audit tables over."""
+    migrate_ok(database=scratch_database)
+    refused = manage("secure_database", database=scratch_database)
+    assert refused.returncode != 0
+    assert "owned by the migration role" in refused.stderr
+    with admin_connection() as admin:
+        admin.execute(f'ALTER DATABASE "{scratch_database}" OWNER TO {os.environ["TRACKER_ADMIN_USER"]}')
+    for _ in range(2):  # idempotent
+        run = manage("secure_database", database=scratch_database)
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "Database secured." in run.stdout
+    with admin_connection(scratch_database) as admin:
+        owners = dict(admin.execute("SELECT relname, pg_get_userbyid(relowner) FROM pg_class "
+                                    "WHERE relname IN ('audit_log', 'audit_exports')").fetchall())
+    assert set(owners.values()) == {settings.TRACKER_AUDIT_OWNER_ROLE}
+    undo = manage("migrate", "--no-input", "audit", "zero", database=scratch_database)
+    assert undo.returncode != 0
+    assert snapshot(scratch_database)[1] == TRIGGERS
 
 
 def test_models_match_the_migrations() -> None:

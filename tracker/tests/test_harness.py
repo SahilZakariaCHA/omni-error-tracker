@@ -24,7 +24,8 @@ def test_unreachable_database_stops_the_run_with_a_clear_message() -> None:
     env = {**os.environ, "TRACKER_DB_PORT": "1"}
     run = subprocess.run(
         [sys.executable, "-m", "pytest", "-c", str(TRACKER / "pytest.ini"),
-         str(TRACKER / "tests" / "test_harness.py::test_settings_load"), "-p", "no:cacheprovider"],
+         str(TRACKER / "tests" / "test_harness.py::test_settings_load"), "-p", "no:cacheprovider",
+         "--no-cov"],
         check=False, env=env, cwd=REPO, capture_output=True, text=True, timeout=120,
     )
     output = run.stdout + run.stderr
@@ -52,11 +53,11 @@ def test_only_core_postgres_is_used() -> None:
 @pytest.mark.django_db
 def test_all_roles_exist() -> None:
     with connection.cursor() as cursor:
-        cursor.execute("SELECT rolname FROM pg_roles")
-        existing = {row[0] for row in cursor.fetchall()}
-    expected = set(settings.TRACKER_DB_ROLES.values())
-    assert len(expected) == 6
-    assert expected <= existing
+        cursor.execute("SELECT rolname, rolcanlogin FROM pg_roles")
+        existing = dict(cursor.fetchall())
+    assert len(settings.TRACKER_DB_ROLES) == 6
+    assert all(existing.get(name) is True for name in settings.TRACKER_DB_ROLES.values())
+    assert existing.get(settings.TRACKER_AUDIT_OWNER_ROLE) is False
 
 
 def test_contract_folder_loads() -> None:

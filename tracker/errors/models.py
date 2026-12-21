@@ -48,6 +48,7 @@ class AppKey(models.Model):
     hash_scheme = models.CharField(max_length=32, db_default=HASH_SCHEME)
     created_at = models.DateTimeField(db_default=Now())
     created_by = models.CharField(max_length=SUBJECT_MAX_LENGTH)
+    # Once set, these never change: a revoked key can't be reactivated (trigger, migration 0008).
     revoked_at = models.DateTimeField(null=True, blank=True)
     revoked_by = models.CharField(max_length=SUBJECT_MAX_LENGTH, null=True, blank=True)
 
@@ -123,6 +124,7 @@ class Event(models.Model):
     event_id = models.UUIDField(null=True, blank=True)
     task = models.CharField(max_length=200, null=True, blank=True)
     route = models.CharField(max_length=300, null=True, blank=True)
+    # An array of at most 50 frames, each exactly the contract's four keys (migration 0008).
     frames = models.JSONField()
     timestamp = models.DateTimeField()
     received_at = models.DateTimeField(db_default=Now())
@@ -148,7 +150,10 @@ class Event(models.Model):
 class IssueHourlyCount(models.Model):
     """Events per issue per hour, for the issue chart and the spike rule (step 6)."""
 
-    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, db_index=False, related_name="hourly_counts")
+    # The database deletes counts with their issue (ON DELETE CASCADE, migration 0008), so
+    # cleanup can delete an expired issue in one statement. A chart goes with its issue.
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, db_constraint=False, db_index=False,
+                              related_name="hourly_counts")
     # On the hour exactly (checked in migration 0006, independent of the session time zone).
     hour = models.DateTimeField()
     count = models.BigIntegerField(db_default=0)

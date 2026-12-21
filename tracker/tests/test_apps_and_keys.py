@@ -12,7 +12,7 @@ from django.db.models import F
 from errors import keys
 from errors.models import ENVIRONMENTS, App, AppKey
 
-from .helpers import an_app, refused
+from .helpers import an_app, as_role, refusal, refused
 
 pytestmark = pytest.mark.django_db
 COUNTERS = ("scrubbed_count", "invalid_report_count", "app_mismatch_count")
@@ -116,3 +116,34 @@ def test_the_plain_key_is_never_stored() -> None:
         cursor.execute("SELECT * FROM app_keys")
         values = [str(value) for row in cursor.fetchall() for value in row]
     assert not any(plain in value or plain[4:] in value for value in values)
+
+
+@pytest.mark.parametrize("extra", ["JUNK", "\n", " "])
+def test_the_key_pattern_is_anchored(extra: str) -> None:
+    key = keys.generate_key()
+    for text in (key + extra, extra + key, "Bearer " + key):
+        assert keys.KEY_PATTERN.match(text) is None
+        assert keys.KEY_PATTERN.search(text) is None
+        assert not keys.is_well_formed(text)
+    assert keys.is_well_formed(key)
+
+
+def test_a_revoked_key_can_never_be_reactivated() -> None:
+    app = an_app()
+    key = a_key(app, revoked_at="2026-12-21T00:00:00Z", revoked_by="subject-1")
+    assert refused(lambda: AppKey.objects.filter(pk=key.pk).update(revoked_at=None, revoked_by=None))
+    assert refused(lambda: AppKey.objects.filter(pk=key.pk).update(revoked_at="2026-12-22T00:00:00Z"))
+    assert refused(lambda: AppKey.objects.filter(pk=key.pk).update(revoked_by="subject-2"))
+
+
+def test_screens_revoke_a_key_once_and_for_all() -> None:
+    key = a_key(an_app())
+    with as_role("screens") as cursor:
+        cursor.execute("UPDATE app_keys SET revoked_at = now(), revoked_by = 'subject-1' WHERE id = %s", [key.pk])
+    error = refusal("screens", "UPDATE app_keys SET revoked_at = NULL, revoked_by = NULL WHERE id = %s", [key.pk])
+    assert "a revoked key stays revoked" in error
+
+
+def test_unrevoked_keys_keep_their_other_fields_editable_by_the_owner() -> None:
+    key = a_key(an_app())
+    AppKey.objects.filter(pk=key.pk).update(key_prefix="zzzzzzzz")

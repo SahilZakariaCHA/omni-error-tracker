@@ -14,6 +14,8 @@ SHA256_HEX = r"^[0-9a-f]{64}$"
 
 class AuditLog(models.Model):
     # No foreign keys: a row must outlive whatever it describes.
+    # occurred_at and the actor columns are set by a trigger from the database session
+    # (audit.actor.set_actor), never from the inserted values (migration 0003).
     occurred_at = models.DateTimeField(db_default=Now())
     actor_subject = models.CharField(max_length=255)
     actor_name = models.CharField(max_length=255)

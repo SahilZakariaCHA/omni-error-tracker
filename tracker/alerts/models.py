@@ -45,9 +45,10 @@ class AlertRule(models.Model):
 
 
 class AlertLog(models.Model):
-    # Cleanup empties this before deleting an old issue, so the record of what was sent stays.
-    issue = models.ForeignKey(Issue, on_delete=models.SET_NULL, null=True, blank=True, db_index=False,
-                              related_name="+")
+    # The database empties this when its issue is deleted (ON DELETE SET NULL, migration 0003),
+    # so the record of what was sent outlives the issue.
+    issue = models.ForeignKey(Issue, on_delete=models.SET_NULL, null=True, blank=True, db_constraint=False,
+                              db_index=False, related_name="+")
     rule = models.ForeignKey(AlertRule, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     kind = models.CharField(max_length=20)
     window_start = models.DateTimeField()

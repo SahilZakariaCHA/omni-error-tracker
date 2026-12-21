@@ -111,12 +111,19 @@ def test_bad_alert_values_are_refused(fields: dict) -> None:
 
 
 def test_an_alert_outlives_its_issue() -> None:
+    """The database empties the alert's issue itself, so cleanup deletes issues in one statement."""
     alert = an_alert(rule=a_rule())
-    issue = alert.issue
     with connection.cursor() as cursor:
-        cursor.execute("UPDATE alert_log SET issue_id = NULL WHERE issue_id = %s", [issue.pk])
-        cursor.execute("DELETE FROM issues WHERE id = %s", [issue.pk])
+        cursor.execute("DELETE FROM issues WHERE id = %s", [alert.issue_id])
         cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
     alert.refresh_from_db()
     assert alert.issue_id is None
     assert alert.kind == "new_issue"
+
+
+def test_hourly_counts_go_with_their_issue() -> None:
+    count = a_count()
+    with connection.cursor() as cursor:
+        cursor.execute("DELETE FROM issues WHERE id = %s", [count.issue_id])
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    assert not IssueHourlyCount.objects.exists()

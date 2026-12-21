@@ -1,5 +1,7 @@
 """Phase 3: issues and events, including the races the receiver will rely on."""
 
+import threading
+import time
 import uuid
 
 import pytest
@@ -115,10 +117,54 @@ def test_event_count_cannot_be_negative() -> None:
     assert refused(lambda: an_issue(an_app(), event_count=-1))
 
 
-@pytest.mark.parametrize("frames", [{"file": "x"}, "frames", 1, None, [FRAMES[0]] * 51])
-def test_frames_must_be_an_array_of_at_most_50(frames: object) -> None:
+FRAME = FRAMES[0]
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        {"file": "x"}, "frames", 1, None, [FRAME] * 51,
+        [1], ["frame"], [None], [[FRAME]],
+        [{k: v for k, v in FRAME.items() if k != "line"}],
+        [{**FRAME, "locals": {"x": 1}}],
+        [{**FRAME, "message": "fake message"}],
+        [{**FRAME, "file": 1}], [{**FRAME, "function": None}],
+        [{**FRAME, "line": "10"}], [{**FRAME, "in_app": "yes"}],
+        [FRAME, {**FRAME, "extra": True}],
+    ],
+)
+def test_frames_must_be_an_array_of_at_most_50_contract_frames(frames: object) -> None:
     issue = an_issue(an_app())
     assert refused(lambda: an_event(issue, frames=frames))
+
+
+def test_a_json_null_is_refused_by_the_frames_check_itself() -> None:
+    issue = an_issue(an_app())
+
+    def insert() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute("""INSERT INTO events (issue_id, app_id, environment, frames, timestamp)
+                              VALUES (%s, %s, 'production', 'null'::jsonb, now())""", [issue.pk, issue.app_id])
+
+    with pytest.raises(IntegrityError, match="events_frames_valid"), transaction.atomic():
+        insert()
+
+
+def test_the_frame_keys_are_the_contracts() -> None:
+    import json
+    from pathlib import Path
+
+    from django.conf import settings
+
+    schema = json.loads((Path(settings.CONTRACT_V1_DIR) / "report.schema.json").read_text())
+    frame = schema["$defs"]["frame"]
+    assert set(frame["required"]) == set(frame["properties"]) == set(FRAME)
+    assert frame["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("line", [None, 1])
+def test_valid_frames_are_accepted(line) -> None:
+    an_event(an_issue(an_app()), frames=[{**FRAME, "line": line}, {**FRAME, "in_app": False}])
 
 
 def test_fifty_frames_are_allowed() -> None:
@@ -208,20 +254,46 @@ def test_twenty_connections_inserting_one_event_id_make_one_event() -> None:
 
 @pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
 def test_writes_locking_issue_then_app_all_commit_with_exact_counts() -> None:
-    """The step 4 transaction shape, 20 at once on one issue: no deadlock, nothing lost."""
+    """The step 4 transaction, 20 at once on one issue: lock the issue, then the app. Nothing lost."""
     issue = an_issue(an_app())
 
     def write(conn) -> None:
         with conn.transaction():
             conn.execute("SET LOCAL lock_timeout = '10s'")
+            conn.execute("SELECT id FROM issues WHERE id = %s FOR UPDATE", [issue.pk])
             conn.execute("""INSERT INTO events (issue_id, app_id, environment, event_id, frames, timestamp)
                             VALUES (%s, %s, 'production', %s, '[]', now())""",
                          [issue.pk, issue.app_id, uuid.uuid4()])
             conn.execute("UPDATE issues SET event_count = event_count + 1, last_seen = now() WHERE id = %s",
                          [issue.pk])
+            conn.execute("SELECT id FROM apps WHERE id = %s FOR UPDATE", [issue.app_id])
             conn.execute("UPDATE apps SET scrubbed_count = scrubbed_count + 1 WHERE id = %s", [issue.app_id])
 
     assert run_together(20, write) == []
     issue.refresh_from_db()
     issue.app.refresh_from_db()
     assert (issue.event_count, issue.app.scrubbed_count, Event.objects.count()) == (20, 20, 20)
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_locking_in_opposite_orders_is_caught_as_a_deadlock() -> None:
+    # Long enough that both sides hold their first lock before asking for the second.
+    hold_seconds = 0.5
+    """Shows the test above could fail: the reverse order on one side deadlocks."""
+    issue = an_issue(an_app())
+    orders = [("issues", "apps"), ("apps", "issues")]
+    ids = {"issues": issue.pk, "apps": issue.app_id}
+    turn = iter(range(2))
+    lock = threading.Lock()
+
+    def write(conn) -> None:
+        with lock:
+            first, second = orders[next(turn)]
+        with conn.transaction():
+            conn.execute(f"SELECT id FROM {first} WHERE id = %s FOR UPDATE", [ids[first]])
+            time.sleep(hold_seconds)
+            conn.execute(f"SELECT id FROM {second} WHERE id = %s FOR UPDATE", [ids[second]])
+
+    errors = run_together(2, write)
+    assert len(errors) == 1
+    assert "deadlock detected" in str(errors[0])

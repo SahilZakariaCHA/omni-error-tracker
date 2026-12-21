@@ -9,10 +9,16 @@ from django.conf import settings
 
 KEY_PREFIX = "oek_"
 KEY_RANDOM_BYTES = 32
-# 32 random bytes in URL-safe base64 without padding are 43 characters.
-KEY_PATTERN = re.compile(r"oek_[A-Za-z0-9_-]{43}")
+# 32 random bytes in URL-safe base64 without padding are 43 characters. Anchored, so
+# match, search and fullmatch all accept only a whole, well-formed key.
+KEY_PATTERN = re.compile(r"\Aoek_[A-Za-z0-9_-]{43}\Z")
 HASH_SCHEME = "hmac-sha256-1"
 DISPLAY_PREFIX_LENGTH = 8
+
+
+def is_well_formed(text: str) -> bool:
+    """True for a whole key in the right format. A malformed key never reaches the database."""
+    return KEY_PATTERN.fullmatch(text) is not None
 
 
 def generate_key() -> str:

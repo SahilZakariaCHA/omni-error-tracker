@@ -8,6 +8,8 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from config.checks import check_role_name, check_secrets, check_tls_mode
+
 TRACKER_DIR = Path(__file__).resolve().parents[2]
 REPO_DIR = TRACKER_DIR.parent
 
@@ -27,24 +29,34 @@ DEBUG = False
 ALLOWED_HOSTS: list[str] = []
 INSTALLED_APPS = ["errors", "alerts", "audit", "access"]
 
+DB_HOST = env("TRACKER_DB_HOST", "127.0.0.1")
+# Local-only secrets and unverified TLS are refused unless the database is on loopback.
+check_secrets(SECRET_KEY, KEY_HASH_SECRET, host=DB_HOST)
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": env("TRACKER_DB_NAME", "tracker"),
         "USER": env("TRACKER_DB_USER"),
         "PASSWORD": env("TRACKER_DB_PASSWORD"),
-        "HOST": env("TRACKER_DB_HOST", "127.0.0.1"),
+        "HOST": DB_HOST,
         "PORT": env("TRACKER_DB_PORT", "5432"),
         "CONN_MAX_AGE": 0,
+        "OPTIONS": {"sslmode": check_tls_mode(env("TRACKER_DB_SSLMODE", "verify-full"), host=DB_HOST)},
     }
 }
 
 # Roles are created outside Django (locally by docker/postgres/init, in production by ops).
 # Migrations grant privileges to them by these names.
 TRACKER_DB_ROLES = {
-    role: env(f"TRACKER_ROLE_{role.upper()}", f"tracker_{role}")
+    role: check_role_name(f"TRACKER_ROLE_{role.upper()}", env(f"TRACKER_ROLE_{role.upper()}", f"tracker_{role}"))
     for role in ("owner", "receiver", "screens", "worker", "cleanup", "readonly")
 }
+# Owns the audit tables so the migration role can't drop or disable their protection.
+# A NOLOGIN role; ownership moves to it in `manage.py secure_database`, run by an admin.
+TRACKER_AUDIT_OWNER_ROLE = check_role_name(
+    "TRACKER_ROLE_AUDIT_OWNER", env("TRACKER_ROLE_AUDIT_OWNER", "tracker_audit_owner")
+)
 
 # The Postgres major version every environment must run (see docs/plans/step-3.md, D1).
 EXPECTED_PG_MAJOR = int(env("EXPECTED_PG_MAJOR", "18"))
