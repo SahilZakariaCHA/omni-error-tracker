@@ -143,3 +143,23 @@ class Event(models.Model):
 
     def __str__(self) -> str:
         return f"event {self.pk}"
+
+
+class IssueHourlyCount(models.Model):
+    """Events per issue per hour, for the issue chart and the spike rule (step 6)."""
+
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, db_index=False, related_name="hourly_counts")
+    # On the hour exactly (checked in migration 0006, independent of the session time zone).
+    hour = models.DateTimeField()
+    count = models.BigIntegerField(db_default=0)
+
+    class Meta:
+        db_table = "issue_hourly_counts"
+        indexes = [models.Index(fields=["hour"], name="issue_hourly_counts_hour")]
+        constraints = [
+            models.UniqueConstraint(fields=["issue", "hour"], name="issue_hourly_counts_one_per_hour"),
+            models.CheckConstraint(condition=Q(count__gte=0), name="issue_hourly_counts_not_negative"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.issue_id} @ {self.hour}"
