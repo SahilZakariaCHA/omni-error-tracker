@@ -1,0 +1,8 @@
+# Keeps ruff's defaults; only fits them to Django.
+[lint.isort]
+known-first-party = ["config", "errors", "alerts", "audit", "access"]
+
+[lint.per-file-ignores]
+# Django reads Meta options and migration lists as plain class attributes.
+"*/models.py" = ["RUF012"]
+"*/migrations/*.py" = ["RUF012"]

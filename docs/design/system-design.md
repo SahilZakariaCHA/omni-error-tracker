@@ -88,6 +88,8 @@ The tracker doesn't install its own catcher. Its errors go to CloudWatch Logs as
 
 ## 2. Database schema (step 3)
 
+> **Built in step 3** (branch `step-3-schema`): see `tracker/README.md` and `docs/plans/step-3.md`. Differences from this section: `apps` also has `app_mismatch_count`; Django's user and session tables wait for step 8, and "who" columns hold the Identity subject as text; the receiver may read only the event columns its duplicate check needs.
+
 All times are UTC. Retention uses `received_at` (the receiver's clock), never the sender's `timestamp`, as the contract requires. Django's own tables for users, groups and sessions sit alongside these.
 
 ### Tables
