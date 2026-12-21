@@ -6,13 +6,16 @@ described by its class, SQLSTATE and constraint name only: Postgres's own messag
 refused row's values (S8), so it never reaches a log or a response.
 """
 
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from django.conf import settings
 from django.db import Error as DatabaseError
 from django.db import connection, transaction
+from psycopg.types.json import Jsonb
 
 from receiver.keys_lookup import KeyInfo
 
@@ -33,10 +36,12 @@ class Unavailable(Exception):
 
 
 def describe(error: BaseException) -> str:
+    """The driver's error class (such as QueryCanceled), its SQLSTATE and constraint name. Nothing else."""
     cause = error.__cause__
+    name = type(cause).__name__ if cause is not None else type(error).__name__
     sqlstate = getattr(cause, "sqlstate", None) or "-"
     constraint = getattr(getattr(cause, "diag", None), "constraint_name", None) or "-"
-    return f"{type(error).__name__} sqlstate={sqlstate} constraint={constraint}"
+    return f"{name} sqlstate={sqlstate} constraint={constraint}"
 
 
 @contextmanager
@@ -77,6 +82,63 @@ def add_to_counter(app_id: int, code: str) -> None:
     _run(work)
 
 
+INSERT_ISSUE = """
+    INSERT INTO issues (app_id, environment, fingerprint, error_type, first_seen, last_seen)
+    VALUES (%s, %s, %s, %s, now(), now())
+    ON CONFLICT (app_id, environment, fingerprint) DO NOTHING
+"""
+LOCK_ISSUE = """
+    SELECT id, status FROM issues WHERE app_id = %s AND environment = %s AND fingerprint = %s FOR UPDATE
+"""
+INSERT_EVENT = """
+    INSERT INTO events (issue_id, app_id, environment, event_id, task, route, frames, timestamp, scrubbed)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+    ON CONFLICT (app_id, environment, event_id) WHERE event_id IS NOT NULL DO NOTHING
+    RETURNING id
+"""
+# GREATEST: a transaction that started earlier but got the lock later never moves last_seen back.
+COUNT_EVENT = "UPDATE issues SET event_count = event_count + 1, last_seen = GREATEST(last_seen, now()) WHERE id = %s"
+# The receiver can't read the resolved fields, so it branches on the status it read under the lock.
+REOPEN_AND_COUNT = """
+    UPDATE issues SET event_count = event_count + 1, last_seen = GREATEST(last_seen, now()),
+           status = 'unresolved', resolved_at = NULL, resolved_by = NULL, regressed_at = now()
+     WHERE id = %s
+"""
+COUNT_SCRUBBED = "UPDATE apps SET scrubbed_count = scrubbed_count + 1 WHERE id = %s"
+
+
+class _Duplicate(Exception):
+    """Raised inside the transaction so that it rolls back."""
+
+
+def parse_timestamp(text: str) -> datetime:
+    """The sender's timestamp, already checked against the contract's format."""
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+
+
 def write(key: KeyInfo, report: dict, fingerprint: str, scrubbed: bool) -> bool:
-    """Stores a scrubbed report in one transaction. Built in phase 4 of step 4."""
-    raise NotImplementedError
+    """Stores a scrubbed, checked report in one transaction. False if it was a duplicate.
+
+    Locks the issue, then the app, always in that order. A duplicate rolls back everything,
+    including an issue this report created, so nothing is stored or counted.
+    """
+    def work(cursor: Any) -> None:
+        cursor.execute(INSERT_ISSUE, [key.app_id, key.environment, fingerprint, report["error_type"]])
+        cursor.execute(LOCK_ISSUE, [key.app_id, key.environment, fingerprint])
+        issue_id, status = cursor.fetchone()
+        event_id = report.get("event_id")
+        cursor.execute(INSERT_EVENT, [issue_id, key.app_id, key.environment,
+                                      uuid.UUID(event_id) if event_id else None, report.get("task"),
+                                      report["route"], Jsonb(report["frames"]),
+                                      parse_timestamp(report["timestamp"]), scrubbed])
+        if cursor.fetchone() is None:
+            raise _Duplicate
+        cursor.execute(REOPEN_AND_COUNT if status == "resolved" else COUNT_EVENT, [issue_id])
+        if scrubbed:
+            cursor.execute(COUNT_SCRUBBED, [key.app_id])
+
+    try:
+        _run(work)
+    except _Duplicate:
+        return False
+    return True
