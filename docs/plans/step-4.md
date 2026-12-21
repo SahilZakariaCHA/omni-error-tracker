@@ -213,3 +213,17 @@ Done when:
 - coverage is at least 80%;
 - every manifest payload, HTTP case and vector is exercised;
 - phases 0 to 6 are local commits on `step-4-receiver`, with nothing pushed.
+
+## 8. Notes from the build
+
+Where the build differs from this plan or adds to it. Each point has tests.
+
+- **gunicorn and `Content-Length`.** gunicorn answers a non-numeric `Content-Length` (`twelve`, `+2`) with its own HTML 400, before the receiver runs. The HTTP case "invalid Content-Length" therefore gets the right status but not the contract's body. The live test checks the status only for that case, and `tracker/README.md` lists it as a known limit. Chunked and missing `Content-Length` requests do reach the receiver, and get the contract's answer.
+- **Keep-alive needs `gthread`.** gunicorn's default `sync` worker closes every connection, so the load test uses `gthread`. Step 10 should too, and count workers × threads in the connection budget.
+- **Database errors** are described by the driver's class (`QueryCanceled`, `CheckViolation`) rather than Django's wrapper, plus the SQLSTATE and constraint name.
+- **Resolved fields.** The receiver role can't read `resolved_at`, `resolved_by` or `regressed_at`. So a regression is a separate `UPDATE`, chosen by the status read under the issue lock, not a `CASE` over those columns. `last_seen` uses `GREATEST(last_seen, now())`, so a transaction that waited for the lock never moves it back, or before `first_seen`.
+- **Off-contract answers.** A method other than POST gets 405, and any other path gets 404. Both carry the error code `bad_request`, because the contract defines no other code that fits.
+- **The privacy scan** leaves out `django_migrations`, which holds schema metadata, not report data. It also leaves out timestamp-shaped strings, which the contract checks for format only. A rejected payload's string counts as leaked only if it isn't part of text that may legitimately be stored: a stored value, a contract name or a column name. The original values the scrubber replaced are checked exactly.
+- **Known gaps** are each sent in their own test, because they share an `event_id` with `good/request.json`.
+- **Load test.** The results are in `docs/decisions/receiver-load-test/`, a folder with `README.md` and `results.json` rather than a single `.md` file. The driver is stdlib-only (`tracker/tests/load_driver.py`), adapted from `bench.py`, which stays as the step 0 record. The test is marked `load` and deselected unless asked for.
+- **Pins.** redis-py 8.2.1 and the Redis 8.4.10 image. gunicorn 27.0.1 moves into `tracker/requirements.txt`.

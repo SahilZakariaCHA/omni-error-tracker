@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -67,8 +68,13 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def start(log_path: Path, *, database_port: str | None = None) -> LiveReceiver:
-    """Starts gunicorn on the test database, as the receiver role. database_port overrides the port."""
+def start(log_path: Path, *, database_port: str | None = None, tls: tuple[Path, Path] | None = None,
+          extra_env: dict[str, str] | None = None, worker_args: list[str] | None = None) -> LiveReceiver:
+    """Starts gunicorn on the test database, as the receiver role.
+
+    database_port overrides the port; tls is (certificate, key); worker_args replace the
+    default worker options.
+    """
     db = connection.settings_dict
     port = free_port()
     env = {
@@ -84,36 +90,43 @@ def start(log_path: Path, *, database_port: str | None = None) -> LiveReceiver:
         "TRACKER_DB_SSLMODE": db["OPTIONS"]["sslmode"],
         "RECEIVER_REDIS_URL": settings.RECEIVER_REDIS_URL,
         "RECEIVER_ALLOWED_HOSTS": "127.0.0.1",
+        **(extra_env or {}),
     }
+    workers = worker_args or ["--workers", str(WORKERS)]
+    certificates = ["--certfile", str(tls[0]), "--keyfile", str(tls[1])] if tls else []
     log = log_path.open("w", encoding="utf-8")
     process = subprocess.Popen(
-        [str(GUNICORN), "config.wsgi_receiver:application", "--bind", f"127.0.0.1:{port}",
-         "--workers", str(WORKERS), "--chdir", str(TRACKER), "--graceful-timeout", "2"],
+        [str(GUNICORN), "config.wsgi_receiver:application", "--bind", f"127.0.0.1:{port}", *workers,
+         *certificates, "--chdir", str(TRACKER), "--graceful-timeout", "2"],
         cwd=TRACKER, env=env, stdout=log, stderr=subprocess.STDOUT,
     )
     log.close()
     server = LiveReceiver(port, process, log_path)
-    _wait_until_up(server)
+    _wait_until_up(server, certificate=tls[0] if tls else None)
     return server
 
 
-def _wait_until_up(server: LiveReceiver) -> None:
+def _wait_until_up(server: LiveReceiver, *, certificate: Path | None) -> None:
+    """Waits for a real answer from a worker; the master accepts connections before any has booted."""
     deadline = time.monotonic() + START_SECONDS
     while time.monotonic() < deadline:
         if server.process.poll() is not None:
             raise RuntimeError("gunicorn exited during start-up; see its log: " + str(server.log_path))
         try:
-            if request(server.port, "GET", "/").status == 404:
+            if request(server.port, "GET", "/", certificate=certificate).status == 404:
                 return
-        except OSError:
+        except (OSError, http.client.HTTPException):
             time.sleep(0.2)
     server.stop()
     raise RuntimeError(f"gunicorn didn't answer within {START_SECONDS}s")
 
 
 def request(port: int, method: str, path: str, headers: dict[str, str] | None = None,
-            body: bytes = b"") -> Reply:
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=REQUEST_TIMEOUT_SECONDS)
+            body: bytes = b"", *, certificate: Path | None = None) -> Reply:
+    """One request on a new connection; over HTTPS, trusting only `certificate`, when it is given."""
+    conn = (http.client.HTTPSConnection("127.0.0.1", port, timeout=REQUEST_TIMEOUT_SECONDS,
+                                        context=ssl.create_default_context(cafile=str(certificate)))
+            if certificate else http.client.HTTPConnection("127.0.0.1", port, timeout=REQUEST_TIMEOUT_SECONDS))
     try:
         conn.putrequest(method, path, skip_accept_encoding=True)
         for name, value in (headers or {}).items():
