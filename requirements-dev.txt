@@ -4,6 +4,6 @@ pytest-cov==7.1.0
 pytest-django==4.14.0
 
 # Test hosts for the catcher. It must not depend on these itself.
+# (gunicorn, also a host, comes in through tracker/requirements.txt.)
 celery==5.7.0
 Django==5.2.20
-gunicorn==27.0.1
