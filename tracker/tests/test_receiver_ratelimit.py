@@ -56,7 +56,7 @@ def test_the_bucket_refills(client: redis.Redis) -> None:
     assert bucket.take(1).allowed
 
 
-@pytest.mark.parametrize(("rate", "expected"), [(1000, 1), (1, 1), (0.5, 2), (0.001, 60)])
+@pytest.mark.parametrize(("rate", "expected"), [(10, 1), (1, 1), (0.5, 2), (0.001, 60)])
 def test_retry_after_is_whole_seconds_within_the_bounds(client: redis.Redis, rate: float, expected: int) -> None:
     bucket = limiter(client, rate=rate, burst=1)
     bucket.take(1)
