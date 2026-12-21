@@ -36,8 +36,8 @@ These are separate from the open team questions in section 3. Approving this pla
 | D3 | **One codebase, two entry points** | Yes, as in the system design. Step 3 builds only the shared settings and models. Step 4 adds the receiver's entry point; step 8 adds the screens. |
 | D4 | **Contract files** | The tracker reads `contract/v1/` directly through a setting, with no copy. It lives in this repo; Docker builds copy the folder in. |
 | D5 | **Scrub and fingerprint code** | Written again in the tracker (step 4). It doesn't import the catcher, and no shared package is created. Both implementations are tested against the same committed fixtures and vectors, which is what the contract was designed for. Tests may use `contract/tests/contract_files.py` helpers as checks. Production code never imports them. |
-| D6 | **Key format and hashing** | `oek_` plus 43 URL-safe characters (32 random bytes). The database stores an HMAC-SHA256 of the key, made with a separate server secret `KEY_HASH_SECRET`, as 64 hex characters, plus a short display prefix and a `hash_scheme` column for later rotation. The plain key is never stored. |
-| D7 | **Roles and audit-log protection** | Roles are created outside Django: an init SQL file for local Docker, and ops in production. Some hosting options don't allow creating roles from migrations. Grants are made in migrations, which fail clearly if a role is missing. Six roles: owner (migrations), receiver, screens, worker, cleanup and readonly. The audit log is protected in two layers. No role except the owner has UPDATE, DELETE or TRUNCATE on it. On top of that, core-Postgres triggers raise an error on any update, delete or truncate, which stops even the owner by accident. A trigger is used instead of a rule because a rule fails silently. |
+| D6 | **Key format and hashing** | `oek_` plus 43 URL-safe characters (32 random bytes). The database stores an HMAC-SHA256 of the key, made with a separate server secret `KEY_HASH_SECRET`, as 64 hex characters, plus a short display prefix and a `hash_scheme` column for later rotation. The plain key is never stored. The key pattern is anchored; `is_well_formed` is the check. `KEY_HASH_SECRET` must be at least 32 characters and differ from Django's secret. |
+| D7 | **Roles and audit-log protection** | Roles are created outside Django: an init SQL file for local Docker, and ops in production. Some hosting options don't allow creating roles from migrations. Grants are made in migrations, which fail clearly if a role is missing. Six login roles: owner (migrations), receiver, screens, worker, cleanup and readonly, plus a NOLOGIN **audit owner**. The audit log is protected in three layers. No role has UPDATE, DELETE or TRUNCATE on it. Core-Postgres triggers raise an error on any update, delete or truncate, for everyone. And after each migrate an admin runs `manage.py secure_database`, which gives the audit tables and their trigger functions to the audit owner. The migration role then can't drop or disable the triggers. The database itself is owned by the admin, not the migration role. A trigger is used instead of a rule because a rule fails silently. |
 | D8 | **Django auth and session tables** | Deferred to step 8. "Who did it" columns store the Identity subject ID as text, with no foreign key. |
 | D9 | **Frames column** | `jsonb`, checked to be an array of at most 50 items. |
 | D10 | **Test setup** | pytest-django against Docker Postgres, as a **separate pytest run** (`tracker/pytest.ini`). The catcher's tests configure Django at import time, and one process can configure Django only once. The root `pytest.ini` gets `-p no:django`. If Postgres isn't reachable, the run **stops with a clear message** instead of skipping. |
@@ -73,28 +73,31 @@ Conventions:
 | Table | Key columns | Constraints and indexes |
 |---|---|---|
 | **apps** | name, display_name, active, `scrubbed_count`, `invalid_report_count`, `app_mismatch_count`, created_at | Name is unique and matches the contract's app pattern. **(review)** Postgres regular expressions differ from Python's (`$`, lookahead), so the test checks the same accept and reject cases as the schema fixtures, not that the pattern strings are equal. Counters are ≥ 0. A trigger refuses any update that lowers a counter. No role can delete |
-| **app_keys** | app, environment, key_hash, key_prefix, hash_scheme, created_at/by, revoked_at/by | key_hash is unique and is 64 hex characters. Environment is in the allowed set. revoked_at and revoked_by are both set or both empty. Index (app, environment). No role can delete |
+| **app_keys** | app, environment, key_hash, key_prefix, hash_scheme, created_at/by, revoked_at/by | key_hash is unique and is 64 hex characters. Environment is in the allowed set. revoked_at and revoked_by are both set or both empty. **A trigger keeps a revoked key revoked.** Index (app, environment). No role can delete |
 | **issues** | app, environment, fingerprint, error_type, status, first_seen, last_seen, event_count, resolved_at/by, regressed_at | **Unique (app, environment, fingerprint).** Also unique (id, app, environment), for the composite FK. Fingerprint is `v1:` plus 64 hex. Allowed sets for environment and status. first_seen ≤ last_seen; event_count ≥ 0. Status is resolved exactly when resolved_at is set. **(review)** So in step 4, a regression must clear resolved_at when it reopens an issue. Indexes (app, environment, status, last_seen) and (last_seen) |
-| **events** | issue, app, environment, event_id (uuid, nullable), task, route, frames (jsonb), timestamp, received_at, scrubbed | **Partial unique (app, environment, event_id) where event_id is set.** Composite FK (issue, app, environment) → issues, so an event always matches its issue. Deleting an issue that still has events fails. Frames is an array of ≤ 50. Indexes (issue, received_at) and (received_at). No column for anything outside the contract |
-| **issue_hourly_counts** | issue, hour, count | Unique (issue, hour). Hour falls exactly on the hour. count ≥ 0. Index (hour) |
+| **events** | issue, app, environment, event_id (uuid, nullable), task, route, frames (jsonb), timestamp, received_at, scrubbed | **Partial unique (app, environment, event_id) where event_id is set.** Composite FK (issue, app, environment) → issues, so an event always matches its issue. Deleting an issue that still has events fails. Frames is an array of ≤ 50, **each exactly the contract's four keys with their JSON types**. Indexes (issue, received_at) and (received_at). No column for anything outside the contract |
+| **issue_hourly_counts** | issue, hour, count | Unique (issue, hour). Hour falls exactly on the hour. count ≥ 0. **Deleted with their issue (ON DELETE CASCADE).** Index (hour) |
 | **alert_rules** | kind, app (empty = all), environment, enabled, spike thresholds, cooldown_hours, updated_at/by | Allowed set for kind. Thresholds > 0. A spike rule has both thresholds |
-| **alert_log** | issue (nullable, so rows can outlive issues), rule, kind, window_start, status, attempts, created_at, sent_at | **Unique (issue, kind, window_start).** Allowed sets for kind and status; attempts ≥ 0. Index (created_at) |
-| **audit_log** | occurred_at, actor_subject, actor_name, actor_role, action, object_type, object_id, outcome, request_id, client_ip (nullable) | **No foreign keys.** Outcome is allowed or denied. Indexes (occurred_at), (actor_subject, occurred_at) and (object_type, object_id). Protected as in D7 |
+| **alert_log** | issue (nullable; **emptied by the database when the issue is deleted**, ON DELETE SET NULL), rule, kind, window_start, status, attempts, created_at, sent_at | **Unique (issue, kind, window_start).** Allowed sets for kind and status; attempts ≥ 0. Index (created_at) |
+| **audit_log** | occurred_at, actor_subject, actor_name, actor_role, action, object_type, object_id, outcome, request_id, client_ip (nullable) | **No foreign keys.** Outcome is allowed or denied. **The actor and time come from the session** (set per transaction by step 8, from the logged-in Identity session); an insert without them is refused. Indexes (occurred_at), (actor_subject, occurred_at) and (object_type, object_id). Protected as in D7 |
 | **audit_exports** | first and last audit ID, s3_object, row_count, checksum, previous_checksum, exported_at | first ID unique; last ≥ first; row_count > 0. Same protection as audit_log |
 
-**Privileges.**
+**Privileges.** Each role gets only the columns it needs; `tracker/README.md` and the test map list them exactly.
 
 | Role | Allowed |
 |---|---|
-| Receiver | Reads apps and keys; inserts and updates issues; inserts events; updates only the apps counter columns; nothing on the audit tables |
-| Screens | Reads everything; changes issue status; creates and revokes keys; writes alert rules; inserts and reads audit_log |
-| Worker | Writes hourly counts and alert_log; inserts audit_exports; reads audit_log |
-| Cleanup | Reads and deletes events, issues, hourly counts and alert_log, and can set alert_log's issue to empty; **nothing at all** on the audit tables, apps or app_keys |
-| Readonly | Reads everything |
+| Receiver | Reads the app, key and issue columns a report needs (including key hashes); raises the apps counters; inserts issues and updates only count, last seen, status, resolved and regressed fields; inserts events' contract fields and reads only their id, app, environment and event_id; nothing on the audit tables |
+| Screens | Reads everything except key hashes; adds apps and keys and revokes keys; changes issue status; writes alert rules; adds audit rows without the actor or time columns; reads audit_log |
+| Worker | Reads the app, issue and event columns jobs need (not frames, route or task); writes hourly counts and alert send status; adds audit_exports; reads audit_log |
+| Cleanup | Reads ids and times and deletes events, issues, hourly counts and alert_log; **nothing at all** on the audit tables, apps or app_keys |
+| Readonly | Reads everything except key hashes |
+| Audit owner | NOLOGIN; owns the audit tables and their trigger functions |
+
+Only the tracker's roles may connect to the database, and nobody may create temporary tables.
 
 A test checks that every table appears in this map.
 
-**How it maps to Django.** Django constraints cover uniqueness, the partial index and the checks. The composite FK, the triggers and the grants are raw-SQL migrations, each with a reverse. The reverse of the audit protection refuses to run if audit_log has rows.
+**How it maps to Django.** Django constraints cover uniqueness, the partial index and the checks. The composite FK, the cascading FKs, the frame check, the triggers and the grants are raw-SQL migrations, each with a reverse. Reversing any audit trigger refuses to run while the audit tables have rows. `secure_database` (an admin step, not a migration) moves audit ownership and locks database access.
 
 ## 5. Phases (step 3)
 
@@ -196,7 +199,7 @@ Each phase: write the tests, see them fail, implement, run the tracker suite and
 
 Phases, tests first in each:
 1. **Contract module.** Load `protocol.json` and the schema. Strict JSON parsing: UTF-8 first, no byte order mark, duplicate keys, NaN, floats, depth 32, recursion. The real-date check. Scrubbing with a "changed" flag (placeholders already present don't count). The fingerprint. Tested against every manifest payload (status, code, `after_scrub`), every fingerprint vector and the fake-PHI payloads.
-2. **Receiver entry point and key check.** A missing or malformed key gets 401 without the database. Otherwise look the key up by its HMAC, compare in constant time, and treat a revoked key as unknown. Every 401 has the same body. A database error gets 503, never 401. A per-process cache of at most 30 s.
+2. **Receiver entry point and key check.** A missing or malformed key (`keys.is_well_formed`) gets 401 without the database. Look the key up by one SQL equality on `key_hash`; use `hmac.compare_digest` for any comparison in Python; add a `hash_scheme` switch before rotating the secret; never log the key or its hash. Otherwise look the key up by its HMAC, compare in constant time, and treat a revoked key as unknown. Every 401 has the same body. A database error gets 503, never 401. A per-process cache of at most 30 s.
 3. **Rate limit in Redis** (Redis added to compose). A per-key token bucket. `Retry-After` between 1 and 60 s. If Redis is down, reports are let through, with one warning a minute.
 4. **Header and body checks in the contract's order.** Content-Length is checked before any body read: missing, invalid or chunked gets 400, and over 32,768 gets 413. Then content type, JSON, schema and date, and app mismatch. The invalid_report and app_mismatch counters each go up in their own statement; if that fails, the answer is still 400.
 5. **The write transaction.**
@@ -208,7 +211,7 @@ Phases, tests first in each:
 6. **Full replay, privacy and concurrency.**
    - Replay every `http_cases.json` case, including stored sequences and every database-down case.
    - The fake-PHI strings appear in no table and no log.
-   - Logs hold only status, key ID, app, latency and request ID, as fixed text.
+   - Logs hold only status, key ID, app, latency and request ID, as fixed text. A database error is logged as its class, SQLSTATE and constraint name only, never its text, which can hold the refused row's values; a test proves a refused report leaves no row values in the logs.
    - 50 identical reports give 1 issue with a count of 50. 50 copies of one event_id give 1 event. A scrubbed duplicate is counted once.
 7. **Load test.** Adapt `docs/decisions/protocol-benchmark/bench.py` to send over HTTPS keep-alive to gunicorn and the receiver: about 120 writes a second, plus a storm on one issue. Record latency, lock waits and that nothing is lost. Results go in `docs/decisions/`.
 
@@ -220,7 +223,8 @@ Phases, tests first in each:
 | A second Django setup breaks the catcher's tests | Separate tracker run; `-p no:django` at the root; a phase 1 test that 905 are still collected |
 | Foreign keys are checked at commit, hiding violations | Constraint tests commit or use immediate checks |
 | Roles can't be created on some hosting | Roles created outside migrations, grants fail clearly, and an ops runbook in step 10 |
-| The owner can still drop the audit triggers | Only through a reviewed migration. The S3 Object Lock export (step 6) is the real 6-year guarantee |
+| Someone could remove the audit protection | The migration role can't: the audit tables belong to a NOLOGIN owner and the database to the admin. An admin still could, so the S3 Object Lock export (step 6) is the real 6-year guarantee |
+| A deployment talks to Postgres without verified TLS, or with test secrets | Settings refuse both unless the database is on loopback |
 | Audit IDs can commit out of order, so the export could skip rows | Noted for step 6: export with a lag or under a lock |
 | Receiver and catcher scrubbing drift apart | Both are tested against the same committed fixtures |
 | The issue row becomes a hotspot in a storm | Fixed lock order, rate limits, and lock waits measured in the step 4 load test |
@@ -232,7 +236,7 @@ Phases, tests first in each:
 docker compose up -d postgres
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest                                   # contract + catcher: 905 pass
-.venv/bin/pytest -c tracker/pytest.ini --cov=tracker --cov-report=term-missing
+(cd tracker && ../.venv/bin/pytest)                # coverage >= 80% enforced
 .venv/bin/python tracker/manage.py makemigrations --check --dry-run
 ```
 
@@ -241,9 +245,23 @@ Done when:
 - tracker coverage is at least 80%;
 - migrations go to zero and back cleanly;
 - `makemigrations --check` shows no changes;
-- seven local commits (the plan, then phases 1–6) are on `step-3-schema`, with nothing pushed.
+- the plan and phases 1–6, then the review fixes, are local commits on `step-3-schema`, with nothing pushed.
 
 Check when implementing:
 - whether Aurora supports 18;
 - the exact `postgres:18.x` tag and its volume path;
 - the current psycopg 3 and pytest-django pins (using generic searches only).
+
+Checked: Aurora supports Postgres 18 (since June 2026); the image is `postgres:18.7`, with its data under `/var/lib/postgresql`; the pins are psycopg 3.3.10 and pytest-django 4.14.0.
+
+## 9. Changes after review
+
+The code and security reviews of the first build (findings C1–C8 and S1–S14) led to these changes, all with tests:
+
+- **Cleanup in plain statements.** Deleting an issue cascades to its hourly counts and empties its alert log rows (C1), so cleanup no longer needs to update alert_log.
+- **Audit protection the migration role can't undo.** A NOLOGIN audit owner and the admin-run `secure_database` step (S2). Only tracker roles may connect, with no temp tables (S11).
+- **Columns, not tables.** Every role is limited to the columns it needs (S1, S10). Audit actors and times come only from the session.
+- **More database rules.** A revoked key can never be reactivated (C6). Frames must be exactly the contract's (S9).
+- **Settings checks.** TLS to Postgres defaults to `verify-full` (S3). Secrets need 32 characters and must differ (S4). Role names must be plain (S5). The key pattern is anchored (S6).
+- **Sharper tests.** Lock-order and deadlock tests (C2). Role switches can't pass as refusals (C3). The real frame-check branch is exercised (C4). Stuck threads fail the run (C5). Coverage of at least 80% is enforced on every tracker run (C7). One test name corrected (C8).
+- **Recorded, not changed.** S7 and S8 are in the step 4 outline. S12 and the image digest pin are known limits in `tracker/README.md`. `.env.*` files are git-ignored (S13).
