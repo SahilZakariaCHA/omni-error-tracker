@@ -1,5 +1,4 @@
 -r tracker/requirements.txt
-jsonschema==4.26.0
 pytest==9.2.0
 pytest-cov==7.1.0
 pytest-django==4.14.0
