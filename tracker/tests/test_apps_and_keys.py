@@ -6,11 +6,13 @@ from pathlib import Path
 
 import pytest
 from django.conf import settings
-from django.db import DataError, IntegrityError, connection, transaction
+from django.db import connection
 from django.db.models import F
 
 from errors import keys
 from errors.models import ENVIRONMENTS, App, AppKey
+
+from .helpers import an_app, refused
 
 pytestmark = pytest.mark.django_db
 COUNTERS = ("scrubbed_count", "invalid_report_count", "app_mismatch_count")
@@ -18,20 +20,6 @@ COUNTERS = ("scrubbed_count", "invalid_report_count", "app_mismatch_count")
 
 def schema() -> dict:
     return json.loads((Path(settings.CONTRACT_V1_DIR) / "report.schema.json").read_text())
-
-
-def refused(make) -> bool:
-    """True when the database refuses the change (a constraint, or a value too long)."""
-    try:
-        with transaction.atomic():
-            make()
-    except (IntegrityError, DataError):
-        return True
-    return False
-
-
-def an_app(name: str = "sample-app") -> App:
-    return App.objects.create(name=name, display_name="Sample app")
 
 
 def test_duplicate_app_name_is_refused() -> None:

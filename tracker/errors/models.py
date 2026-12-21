@@ -1,7 +1,7 @@
 """Apps, their keys, issues and events. The database enforces the rules (see docs/plans/step-3.md)."""
 
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 from django.db.models.functions import Now
 
 from .keys import HASH_SCHEME
@@ -11,6 +11,7 @@ ENVIRONMENTS = ("production", "staging", "development")
 # The contract's app pattern, in a form Postgres and Python read the same way.
 APP_NAME_PATTERN = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
 APP_NAME_MAX_LENGTH = 64
+ISSUE_STATUSES = ("unresolved", "resolved", "ignored")
 SUBJECT_MAX_LENGTH = 255
 
 
@@ -65,3 +66,80 @@ class AppKey(models.Model):
 
     def __str__(self) -> str:
         return f"{self.app_id}/{self.environment}/{self.key_prefix}"
+
+
+class Issue(models.Model):
+    """One kind of error in one app and environment, found by its fingerprint."""
+
+    app = models.ForeignKey(App, on_delete=models.PROTECT, related_name="issues")
+    environment = models.CharField(max_length=20)
+    fingerprint = models.CharField(max_length=67)
+    error_type = models.CharField(max_length=200)
+    status = models.CharField(max_length=20, db_default="unresolved")
+    first_seen = models.DateTimeField(db_default=Now())
+    last_seen = models.DateTimeField(db_default=Now())
+    event_count = models.BigIntegerField(db_default=0)
+    # A regression reopens a resolved issue, so it must clear both (step 4).
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.CharField(max_length=SUBJECT_MAX_LENGTH, null=True, blank=True)
+    regressed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "issues"
+        indexes = [
+            models.Index(fields=["app", "environment", "status", "last_seen"], name="issues_list"),
+            models.Index(fields=["last_seen"], name="issues_last_seen"),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["app", "environment", "fingerprint"], name="issues_one_per_fingerprint"),
+            # Lets events point at (issue, app, environment) together (migration 0004).
+            models.UniqueConstraint(fields=["id", "app", "environment"], name="issues_id_app_environment"),
+            models.CheckConstraint(condition=Q(environment__in=ENVIRONMENTS), name="issues_environment"),
+            models.CheckConstraint(condition=Q(status__in=ISSUE_STATUSES), name="issues_status"),
+            models.CheckConstraint(condition=Q(fingerprint__regex=r"^v1:[0-9a-f]{64}$"), name="issues_fingerprint_format"),
+            models.CheckConstraint(condition=Q(first_seen__lte=F("last_seen")), name="issues_seen_in_order"),
+            models.CheckConstraint(condition=Q(event_count__gte=0), name="issues_event_count_not_negative"),
+            models.CheckConstraint(
+                condition=Q(status="resolved", resolved_at__isnull=False, resolved_by__isnull=False)
+                | (~Q(status="resolved") & Q(resolved_at__isnull=True, resolved_by__isnull=True)),
+                name="issues_resolved_when_marked",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.fingerprint
+
+
+class Event(models.Model):
+    """One report. Holds only contract fields; nothing else from the sender is kept."""
+
+    # The database checks these through one foreign key on (issue, app, environment),
+    # immediate and restrictive, so an event always matches its issue (migration 0004).
+    issue = models.ForeignKey(Issue, on_delete=models.PROTECT, db_constraint=False, db_index=False,
+                              related_name="events")
+    app = models.ForeignKey(App, on_delete=models.PROTECT, db_constraint=False, db_index=False,
+                            related_name="+")
+    environment = models.CharField(max_length=20)
+    event_id = models.UUIDField(null=True, blank=True)
+    task = models.CharField(max_length=200, null=True, blank=True)
+    route = models.CharField(max_length=300, null=True, blank=True)
+    frames = models.JSONField()
+    timestamp = models.DateTimeField()
+    received_at = models.DateTimeField(db_default=Now())
+    scrubbed = models.BooleanField(db_default=False)
+
+    class Meta:
+        db_table = "events"
+        indexes = [
+            models.Index(fields=["issue", "received_at"], name="events_issue_received"),
+            models.Index(fields=["received_at"], name="events_received_at"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["app", "environment", "event_id"], condition=Q(event_id__isnull=False),
+                name="events_event_id_once",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"event {self.pk}"
