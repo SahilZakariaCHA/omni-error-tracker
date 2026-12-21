@@ -4,7 +4,7 @@ import pytest
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
-from config.checks import check_bool, check_hosts, check_number, check_redis_url
+from config.checks import check_bool, check_number, check_redis_url
 
 PASSWORD = "local-only-redis-password"
 
@@ -57,16 +57,6 @@ def test_other_booleans_are_refused(text: str) -> None:
         check_bool("RECEIVER_RATE_LIMIT_FAIL_OPEN", text)
 
 
-def test_hosts() -> None:
-    assert check_hosts("errors.example.com, 127.0.0.1") == ["errors.example.com", "127.0.0.1"]
-
-
-@pytest.mark.parametrize("text", ["*", "errors.example.com,*", " , ", ""])
-def test_wildcard_or_empty_hosts_are_refused(text: str) -> None:
-    with pytest.raises(ImproperlyConfigured, match="RECEIVER_ALLOWED_HOSTS"):
-        check_hosts(text)
-
-
 def test_the_receiver_entry_point() -> None:
     assert settings.ROOT_URLCONF == "config.urls_receiver"
     assert settings.MIDDLEWARE == []
@@ -75,6 +65,24 @@ def test_the_receiver_entry_point() -> None:
     assert "receiver" in settings.INSTALLED_APPS
     assert settings.DATABASES["default"]["CONN_HEALTH_CHECKS"] is True
     assert settings.DATABASES["default"]["CONN_MAX_AGE"] > 0
+
+
+def test_connecting_to_the_database_is_time_limited() -> None:
+    """A database that drops packets must give 503 well within the catcher's 10 seconds."""
+    options = settings.DATABASES["default"]["OPTIONS"]
+    assert options["connect_timeout"] == 2
+    assert options["sslmode"]
+
+
+def test_host_names_are_not_checked_here() -> None:
+    """Nothing reads Host (no middleware, no absolute URLs). The load balancer checks it (step 10).
+
+    pytest-django sets its own ALLOWED_HOSTS, so the receiver's settings module is read directly.
+    """
+    from config.settings import receiver
+
+    assert receiver.ALLOWED_HOSTS == []
+    assert not hasattr(receiver, "RECEIVER_ALLOWED_HOSTS")
 
 
 def test_proposed_defaults() -> None:
@@ -90,6 +98,19 @@ def test_django_loggers_that_show_paths_or_hosts_are_dropped() -> None:
     for name in ("django.request", "django.security", "django.server", "django.db.backends"):
         assert loggers[name] == {"handlers": ["drop"], "level": "CRITICAL", "propagate": False}
     assert settings.LOGGING["handlers"]["drop"]["class"] == "logging.NullHandler"
+
+
+def test_the_services_are_built_when_django_starts() -> None:
+    """Built once per process before any request, so threads never race to build them."""
+    from django.apps import apps
+
+    from receiver import services
+
+    services.reset()
+    apps.get_app_config("receiver").ready()
+    for getter in (services.get_contract, services.get_limiter, services.get_key_cache):
+        assert getter.cache_info().currsize == 1
+    services.reset()
 
 
 def test_the_wsgi_entry_point_uses_the_receiver_settings() -> None:

@@ -25,7 +25,9 @@ TRACKER = Path(__file__).resolve().parents[1]
 GUNICORN = Path(sys.executable).with_name("gunicorn")
 # The local, public, fake password from docker/postgres/init/01-roles.sql.
 RECEIVER_PASSWORD = "local-only-receiver"
-WORKERS = 8
+# With the config's gthread threads (4 each), 16 requests at once.
+WORKERS = 4
+CONFIG = TRACKER / "gunicorn.conf.py"
 START_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 20
 CLOSED_PORT = "1"
@@ -89,14 +91,14 @@ def start(log_path: Path, *, database_port: str | None = None, tls: tuple[Path, 
         "TRACKER_DB_PORT": database_port or str(db["PORT"]),
         "TRACKER_DB_SSLMODE": db["OPTIONS"]["sslmode"],
         "RECEIVER_REDIS_URL": settings.RECEIVER_REDIS_URL,
-        "RECEIVER_ALLOWED_HOSTS": "127.0.0.1",
         **(extra_env or {}),
     }
     workers = worker_args or ["--workers", str(WORKERS)]
     certificates = ["--certfile", str(tls[0]), "--keyfile", str(tls[1])] if tls else []
     log = log_path.open("w", encoding="utf-8")
     process = subprocess.Popen(
-        [str(GUNICORN), "config.wsgi_receiver:application", "--bind", f"127.0.0.1:{port}", *workers,
+        [str(GUNICORN), "--config", str(CONFIG), "config.wsgi_receiver:application",
+         "--bind", f"127.0.0.1:{port}", *workers,
          *certificates, "--chdir", str(TRACKER), "--graceful-timeout", "2"],
         cwd=TRACKER, env=env, stdout=log, stderr=subprocess.STDOUT,
     )
@@ -140,6 +142,30 @@ def request(port: int, method: str, path: str, headers: dict[str, str] | None = 
                      response.read())
     finally:
         conn.close()
+
+
+class SilentDatabase:
+    """A port that accepts connections and never answers, like a database behind a dropped route."""
+
+    def __init__(self) -> None:
+        self._socket = socket.socket()
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(64)
+        self.port = str(self._socket.getsockname()[1])
+
+    def close(self) -> None:
+        self._socket.close()
+
+
+def raw(port: int, data: bytes) -> bytes:
+    """Sends bytes as they are, for requests http.client won't make, and returns the reply."""
+    with socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT_SECONDS) as conn:
+        conn.sendall(data)
+        conn.shutdown(socket.SHUT_WR)
+        reply = b""
+        while chunk := conn.recv(65536):
+            reply += chunk
+    return reply
 
 
 def chunked(body: bytes) -> bytes:

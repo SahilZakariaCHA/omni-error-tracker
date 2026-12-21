@@ -22,6 +22,7 @@ from tests.receiver_support import (
     HTTP_CASES,
     a_key,
     an_app_named,
+    as_receiver,
     envelope,
     key_ring,
     payload,
@@ -169,7 +170,8 @@ def test_a_zero_cache_time_caches_nothing() -> None:
 def test_the_cache_holds_the_hash_never_the_key() -> None:
     cache = KeyCache(30)
     row, plain = a_key()
-    found = keys_lookup.find(plain, cache, secret=django_settings.KEY_HASH_SECRET)
+    with as_receiver():
+        found = keys_lookup.find(plain, cache, secret=django_settings.KEY_HASH_SECRET)
     assert found is not None and found.key_id == row.pk
     assert plain not in repr(cache.__dict__)
 

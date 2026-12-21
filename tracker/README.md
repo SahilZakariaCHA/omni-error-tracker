@@ -53,7 +53,6 @@ The receiver's entry point (`config/settings/receiver.py`) adds these:
 
 | Variable | Meaning |
 |---|---|
-| `RECEIVER_ALLOWED_HOSTS` | Comma-separated host names. Required; no wildcard |
 | `RECEIVER_REDIS_URL` | The rate-limit store. Required. `rediss://` unless Redis is on loopback |
 | `RECEIVER_RATE_PER_SECOND`, `RECEIVER_RATE_BURST` | Per-key token bucket (proposal: 20 and 200) |
 | `RECEIVER_RATE_LIMIT_FAIL_OPEN` | `true` lets reports through while Redis is down; `false` answers 429 (proposal: true) |
@@ -122,7 +121,13 @@ Tests check all of this, including that the triggers stay enabled.
   - `ratelimit.py`: the Redis bucket;
   - `store.py`: every SQL statement;
   - `views.py`: the checks in the contract's order.
-- **Serving it.** On its own: `gunicorn config.wsgi_receiver:application` with `TRACKER_DB_USER` set to the receiver role. Inside another Django project: include `receiver.urls`. Use a threaded worker (`gthread`): the default `sync` worker can't keep connections alive.
+- **Serving it.** On its own: `gunicorn config.wsgi_receiver:application` from `tracker/`, with `TRACKER_DB_USER` set to the receiver role. Inside another Django project: include `receiver.urls`.
+  - gunicorn reads `tracker/gunicorn.conf.py`. It sets threaded workers (`gthread`), because the default `sync` worker can't keep connections alive. It also sets request-line and header limits, worker timeouts and no access log.
+  - It keeps gunicorn's own start, stop and worker lines, and replaces every other line gunicorn writes with fixed text, since those can quote the request line, a header name or the client's address.
+  - Each thread holds its own database connection, so workers × threads counts in the connection budget.
+- **Database role and timeouts.** The receiver refuses to work as any role but `TRACKER_ROLE_RECEIVER`. The role is read with the statement timeout in each transaction, at no extra round trip. Under another role it answers 503 and logs `WrongRole`. Connecting is limited to 2 seconds, so a database that drops packets gives 503 in time for the catcher's retry.
+- **Redis outages.** After a failure the rate limiter decides without Redis for 5 seconds, failing open or closed as set, so a stalled Redis doesn't slow every report.
+- **Host names** aren't checked: nothing reads `Host`, as there is no middleware and no absolute URL. The load balancer checks them (step 10).
 - **Keys (S7).** A missing or malformed key (`keys.is_well_formed`) gets 401 without the database. Otherwise the key is found by one SQL equality on its HMAC, with `revoked_at IS NULL` and the app active. Only found keys are cached, under their HMAC, and a cache hit is confirmed with `hmac.compare_digest`. A lookup the database can't answer gets 503, never 401. `hash_key` has one scheme today; add a switch on `hash_scheme` before rotating `KEY_HASH_SECRET`.
 - **A cached key while the database is down.** It still gets past the key check, so an invalid report gets 400 and the failed counter update is logged. A key that isn't cached gets 503, as the HTTP cases expect.
 - **The write.** Parameterised raw SQL as the receiver role, never the ORM's `create` or `save`, which the column grants refuse. One transaction locks the issue, then the app. A duplicate `event_id` rolls everything back and still answers 202. A resolved issue reopens and clears its resolved fields; an ignored one stays ignored. `last_seen` never moves back.
@@ -137,6 +142,8 @@ Tests check all of this, including that the triggers stay enabled.
 ## Known limits
 
 - **gunicorn answers a non-numeric `Content-Length` itself.** Its own HTML 400 comes before the receiver runs, so the status matches the contract but the body isn't the contract's envelope. A load balancer may do the same. The catcher drops any 4xx other than 401 and 429, so it behaves the same either way. The live test checks the status only for that case.
+- **gunicorn can't time out slow clients.** One that sends its headers or body slowly holds a thread until it finishes or disconnects. In production a proxy or load balancer must buffer requests and time out slow clients (step 10). gunicorn also answers an over-long request line (414) and too many or too-long headers (400) itself.
+- **Unknown keys each cost a database lookup.** The per-key rate limit can't apply to a key that doesn't exist, so a flood of random well-formed keys competes with real reports. A per-IP limit or WAF must be in front before any public endpoint (team question 1.4 in `docs/decisions/team-questions.md`).
 - **One issue is a serial point.** Reports for the same issue queue on its row lock (about 120 a second locally; see the load test). The per-key rate limit keeps one key well below that.
 
 - **Local role memberships.** The local migration role can become screens or worker, so it can add audit rows or exports with any actor, though never change or delete them. Those memberships exist only for tests and are marked never to be copied to production. More generally, any role allowed to add audit rows can set the session actor itself. The trigger stops code from writing the wrong actor by mistake, not a compromised screens service; Identity login and the screens role's credentials are the control there.

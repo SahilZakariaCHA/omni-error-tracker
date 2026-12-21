@@ -4,6 +4,7 @@ import json
 import logging
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 import pytest
@@ -287,16 +288,13 @@ def test_a_refused_row_through_the_endpoint_logs_no_values(client: Client, monke
     assert "Failing row" not in caplog.text
 
 
-@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
-def test_a_statement_timeout_gives_unavailable(settings) -> None:
-    settings.RECEIVER_STATEMENT_TIMEOUT_MS = 200
-    key = key_info()
-    report = report_of("good/no_optional_fields.json")
-    assert write(key, report)
+@contextmanager
+def holding_every_issue_lock():
+    """Another connection holds every issue's row lock until the block ends."""
     locked = threading.Event()
     release = threading.Event()
 
-    def hold_the_issue() -> None:
+    def hold() -> None:
         with raw_connection() as other:
             other.autocommit = False
             other.execute("SELECT id FROM issues FOR UPDATE")
@@ -304,16 +302,71 @@ def test_a_statement_timeout_gives_unavailable(settings) -> None:
             release.wait(timeout=10)
             other.rollback()
 
-    holder = threading.Thread(target=hold_the_issue, daemon=True)
+    holder = threading.Thread(target=hold, daemon=True)
     holder.start()
     try:
         assert locked.wait(timeout=10)
-        with pytest.raises(store.Unavailable, match=r"^QueryCanceled sqlstate=57014 constraint=-$"):
-            write(key, report)
+        yield
     finally:
         release.set()
         holder.join(timeout=10)
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_a_statement_timeout_gives_unavailable(settings) -> None:
+    settings.RECEIVER_STATEMENT_TIMEOUT_MS = 200
+    key = key_info()
+    report = report_of("good/no_optional_fields.json")
+    assert write(key, report)
+    with holding_every_issue_lock(), pytest.raises(
+            store.Unavailable, match=r"^QueryCanceled sqlstate=57014 constraint=-$"):
+        write(key, report)
     assert Issue.objects.get().event_count == 1
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_a_duplicate_is_found_without_waiting_for_the_issue_lock(settings) -> None:
+    settings.RECEIVER_STATEMENT_TIMEOUT_MS = 200
+    key = key_info()
+    report = report_of(GOOD)
+    assert write(key, report)
+    with holding_every_issue_lock():
+        assert write(key, report) is False
+    assert (Event.objects.count(), Issue.objects.get().event_count) == (1, 1)
+
+
+@pytest.mark.django_db
+def test_the_unique_index_still_decides_when_the_early_check_misses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two retries can both pass the early check at once; the index must still stop the second."""
+    key = key_info()
+    assert write(key, report_of(GOOD))
+    monkeypatch.setattr(store, "FIND_EVENT", store.FIND_EVENT.replace("WHERE", "WHERE false AND"))
+    assert write(key, report_of("good/other_error_same_event_id.json")) is False
+    assert (Event.objects.count(), Issue.objects.count()) == (1, 1)
+
+
+@pytest.mark.django_db
+def test_an_issue_gone_before_its_lock_gives_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cleanup can delete an issue between the insert and the lock."""
+    key = key_info()
+    monkeypatch.setattr(store, "LOCK_ISSUE", store.LOCK_ISSUE.replace("FOR UPDATE", "AND false FOR UPDATE"))
+    with pytest.raises(store.Unavailable, match=r"^IssueGone sqlstate=- constraint=-$"):
+        write(key, report_of(GOOD))
+    assert (Event.objects.count(), Issue.objects.count()) == (0, 0)
+
+
+@pytest.mark.django_db
+def test_nothing_is_written_as_any_role_but_the_receivers() -> None:
+    """Logged in as another role, the column grants wouldn't hold, so the receiver stops (finding 7)."""
+    report, changed = contract().scrub(report_of(GOOD))
+    with pytest.raises(store.Unavailable, match=r"^WrongRole sqlstate=- constraint=-$"):
+        store.write(key_info(), report, contract().fingerprint(report), changed)
+    with pytest.raises(store.Unavailable, match=r"^WrongRole sqlstate=- constraint=-$"):
+        store.find_key("0" * 64)
+    with pytest.raises(store.Unavailable, match=r"^WrongRole sqlstate=- constraint=-$"):
+        store.add_to_counter(key_info().app_id, "invalid_report")
+    assert (Issue.objects.count(), Event.objects.count()) == (0, 0)
+    assert App.objects.get(name="sample-app").invalid_report_count == 0
 
 
 @pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)

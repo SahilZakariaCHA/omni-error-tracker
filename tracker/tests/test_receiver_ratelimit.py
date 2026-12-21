@@ -12,12 +12,13 @@ import pytest
 import redis
 from django.conf import settings
 
-from receiver.ratelimit import RateLimiter, redis_client
+from receiver.ratelimit import BREAKER_SECONDS, RateLimiter, redis_client
+from tests.redis_check import check_redis
 
 TRACKER = Path(__file__).resolve().parents[1]
 REPO = TRACKER.parent
 RETRY = (1, 60)  # protocol.json retry_after_seconds, checked below
-UNREACHABLE = "redis://127.0.0.1:1/0"
+UNREACHABLE = "redis://127.0.0.1:1/15"
 
 
 @pytest.fixture
@@ -49,10 +50,11 @@ def test_the_burst_is_allowed_and_the_next_is_refused(client: redis.Redis) -> No
 
 
 def test_the_bucket_refills(client: redis.Redis) -> None:
-    bucket = limiter(client, rate=50, burst=1)
+    # A token takes 200 ms to come back: far longer than two round trips to the local Redis.
+    bucket = limiter(client, rate=5, burst=1)
     assert bucket.take(1).allowed
     assert not bucket.take(1).allowed
-    time.sleep(0.05)
+    time.sleep(0.3)
     assert bucket.take(1).allowed
 
 
@@ -119,7 +121,8 @@ def test_redis_down_fails_open_with_one_warning_a_minute(caplog: pytest.LogCaptu
         assert all(bucket.take(1).allowed for _ in range(3))
         clock.now += 59
         assert bucket.take(1).allowed
-        clock.now += 2
+        # Redis was just tried again and failed, so the next try comes after a pause.
+        clock.now += BREAKER_SECONDS + 1
         assert bucket.take(1).allowed
     warnings = [record for record in caplog.records if record.levelno >= logging.WARNING]
     assert len(warnings) == 2
@@ -135,6 +138,57 @@ def test_redis_down_fails_closed_when_set_to(caplog: pytest.LogCaptureFixture) -
     assert refused.retry_after == 60
     assert [record.getMessage() for record in caplog.records] == [
         "rate limit store unavailable (ConnectionError); refusing reports"]
+
+
+class FlakyScript:
+    """Stands in for the registered Lua script: fails while `down`, and counts every call."""
+
+    def __init__(self) -> None:
+        self.down = True
+        self.calls = 0
+
+    def __call__(self, *, keys: list[str], args: list) -> list:
+        self.calls += 1
+        if self.down:
+            raise redis.TimeoutError
+        return [1, "0"]
+
+
+class FlakyClient:
+    def __init__(self) -> None:
+        self.script = FlakyScript()
+
+    def register_script(self, _source: str) -> FlakyScript:
+        return self.script
+
+
+@pytest.mark.parametrize("fail_open", [True, False])
+def test_after_a_failure_redis_is_left_alone_for_a_while(fail_open: bool) -> None:
+    clock = FakeClock()
+    store = FlakyClient()
+    bucket = limiter(store, fail_open=fail_open, clock=clock)
+    first = [bucket.take(1) for _ in range(20)]
+    assert store.script.calls == 1
+    assert {decision.allowed for decision in first} == {fail_open}
+    clock.now += BREAKER_SECONDS - 0.1
+    bucket.take(1)
+    assert store.script.calls == 1
+    clock.now += 0.2
+    store.script.down = False
+    assert bucket.take(1).allowed
+    assert bucket.take(1).allowed
+    assert store.script.calls == 3
+
+
+def test_a_failure_after_the_pause_starts_a_new_pause() -> None:
+    clock = FakeClock()
+    store = FlakyClient()
+    bucket = limiter(store, clock=clock)
+    bucket.take(1)
+    clock.now += BREAKER_SECONDS
+    bucket.take(1)
+    bucket.take(1)
+    assert store.script.calls == 2
 
 
 def test_a_hanging_redis_gives_up_quickly() -> None:
@@ -167,6 +221,22 @@ def test_the_limiter_logs_no_key_material(client: redis.Redis, caplog: pytest.Lo
 def test_nonsense_limits_are_refused(rate: float, burst: int) -> None:
     with pytest.raises(ValueError):
         RateLimiter(redis_client(UNREACHABLE), rate=rate, burst=burst, fail_open=True, retry_after=RETRY)
+
+
+@pytest.mark.parametrize("url", ["redis://cache.internal.example.com:6379/15", "redis://198.51.100.5:6379/15",
+                                 "redis://127.0.0.1:56379/0", "redis://127.0.0.1:56379", "rediss://localhost/14"])
+def test_the_tests_refuse_a_redis_they_could_wipe(url: str) -> None:
+    """The tests flush their Redis, so it must be a local one, on database 15."""
+    with pytest.raises(pytest.exit.Exception) as stopped:
+        check_redis(url)
+    assert "local Redis, database 15" in str(stopped.value)
+    assert "cache.internal" not in str(stopped.value)
+    assert "198.51.100.5" not in str(stopped.value)
+
+
+@pytest.mark.parametrize("url", ["redis://127.0.0.1:56379/15", "redis://localhost:56379/15"])
+def test_a_local_redis_on_database_15_is_used(url: str) -> None:
+    check_redis(url)
 
 
 def test_unreachable_redis_stops_the_run_with_a_clear_message() -> None:

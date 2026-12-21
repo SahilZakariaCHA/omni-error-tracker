@@ -82,10 +82,3 @@ def check_bool(variable: str, text: str) -> bool:
     if lowered not in ("true", "false"):
         raise ImproperlyConfigured(f"{variable} must be true or false")
     return lowered == "true"
-
-
-def check_hosts(text: str) -> list[str]:
-    hosts = [host.strip() for host in text.split(",") if host.strip()]
-    if not hosts or "*" in hosts:
-        raise ImproperlyConfigured("RECEIVER_ALLOWED_HOSTS must list host names, without a wildcard")
-    return hosts

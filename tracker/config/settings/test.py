@@ -14,7 +14,6 @@ LOCAL_DEFAULTS = {
     "TRACKER_ADMIN_PASSWORD": "local-only-superuser",
     # Database 15 of the local Redis, so tests never touch a developer's own buckets.
     "RECEIVER_REDIS_URL": "redis://127.0.0.1:56379/15",
-    "RECEIVER_ALLOWED_HOSTS": "127.0.0.1,localhost",
 }
 for _name, _value in LOCAL_DEFAULTS.items():
     os.environ.setdefault(_name, _value)

@@ -37,23 +37,14 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             "Start it with: docker compose up -d postgres",
             returncode=3,
         )
+    from tests.redis_check import check_redis
+
     check_redis(settings.RECEIVER_REDIS_URL)
     from tests.db_admin import hand_back_leftover_database
 
     test_name = db.get("TEST", {}).get("NAME") or f"test_{db['NAME']}"
     with connect("postgres", admin=True) as admin:
         hand_back_leftover_database(admin, test_name, settings.TRACKER_DB_ROLES["owner"])
-
-
-def check_redis(url: str | None) -> None:
-    """Stops the run, never skips, if the receiver's Redis isn't there."""
-    import redis
-
-    try:
-        redis.Redis.from_url(url or "", socket_connect_timeout=2, socket_timeout=2).ping()
-    except (redis.RedisError, ValueError):
-        pytest.exit("Redis isn't reachable at RECEIVER_REDIS_URL. Start it with: docker compose up -d redis",
-                    returncode=3)
 
 
 @pytest.fixture(scope="session")

@@ -31,6 +31,10 @@ FIND_KEY = """
 """
 
 
+class WrongRole(DatabaseError):
+    """Logged in as a role other than the receiver's, under which the column grants don't hold."""
+
+
 class Unavailable(Exception):
     """The database couldn't answer. The message is a safe description, never Postgres's text."""
 
@@ -46,10 +50,15 @@ def describe(error: BaseException) -> str:
 
 @contextmanager
 def _cursor() -> Iterator[Any]:
-    """A cursor in its own transaction, under the receiver's statement timeout."""
+    """A cursor in its own transaction, under the receiver's statement timeout and role.
+
+    The role is read in the same statement as the timeout is set, so the check costs no round trip.
+    """
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("SELECT set_config('statement_timeout', %s, true)",
+        cursor.execute("SELECT set_config('statement_timeout', %s, true), current_user",
                        [str(settings.RECEIVER_STATEMENT_TIMEOUT_MS)])
+        if cursor.fetchone()[1] != settings.TRACKER_DB_ROLES["receiver"]:
+            raise WrongRole
         yield cursor
 
 
@@ -82,6 +91,9 @@ def add_to_counter(app_id: int, code: str) -> None:
     _run(work)
 
 
+# A retry of a stored report is found before it queues on the issue lock. Only the unique index
+# in INSERT_EVENT decides a race between two retries.
+FIND_EVENT = "SELECT 1 FROM events WHERE app_id = %s AND environment = %s AND event_id = %s"
 INSERT_ISSUE = """
     INSERT INTO issues (app_id, environment, fingerprint, error_type, first_seen, last_seen)
     VALUES (%s, %s, %s, %s, now(), now())
@@ -111,6 +123,10 @@ class _Duplicate(Exception):
     """Raised inside the transaction so that it rolls back."""
 
 
+class IssueGone(DatabaseError):
+    """The issue was deleted (by cleanup) between its insert and its lock. A retry stores the report."""
+
+
 def parse_timestamp(text: str) -> datetime:
     """The sender's timestamp, already checked against the contract's format."""
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
@@ -122,13 +138,20 @@ def write(key: KeyInfo, report: dict, fingerprint: str, scrubbed: bool) -> bool:
     Locks the issue, then the app, always in that order. A duplicate rolls back everything,
     including an issue this report created, so nothing is stored or counted.
     """
+    event_id = uuid.UUID(report["event_id"]) if report.get("event_id") else None
+
     def work(cursor: Any) -> None:
+        if event_id is not None:
+            cursor.execute(FIND_EVENT, [key.app_id, key.environment, event_id])
+            if cursor.fetchone() is not None:
+                raise _Duplicate
         cursor.execute(INSERT_ISSUE, [key.app_id, key.environment, fingerprint, report["error_type"]])
         cursor.execute(LOCK_ISSUE, [key.app_id, key.environment, fingerprint])
-        issue_id, status = cursor.fetchone()
-        event_id = report.get("event_id")
-        cursor.execute(INSERT_EVENT, [issue_id, key.app_id, key.environment,
-                                      uuid.UUID(event_id) if event_id else None, report.get("task"),
+        row = cursor.fetchone()
+        if row is None:
+            raise IssueGone
+        issue_id, status = row
+        cursor.execute(INSERT_EVENT, [issue_id, key.app_id, key.environment, event_id, report.get("task"),
                                       report["route"], Jsonb(report["frames"]),
                                       parse_timestamp(report["timestamp"]), scrubbed])
         if cursor.fetchone() is None:

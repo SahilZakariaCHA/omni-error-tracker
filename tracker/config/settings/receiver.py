@@ -5,7 +5,7 @@ project's URLs. Where it runs and whether its endpoint is public are open team q
 here depends on either.
 """
 
-from config.checks import check_bool, check_hosts, check_number, check_redis_url
+from config.checks import check_bool, check_number, check_redis_url
 
 from .base import *
 from .base import DATABASES, INSTALLED_APPS, env
@@ -15,12 +15,19 @@ ROOT_URLCONF = "config.urls_receiver"
 # Nothing may read the body before the receiver's size check, so no middleware at all.
 MIDDLEWARE: list[str] = []
 APPEND_SLASH = False
-ALLOWED_HOSTS = check_hosts(env("RECEIVER_ALLOWED_HOSTS"))
+# Nothing here reads Host: no middleware, and no URL is built from it. Host checks belong to the
+# load balancer (step 10). If code ever does read it, an empty list refuses every host.
+ALLOWED_HOSTS: list[str] = []
 
-# One persistent connection per worker (system design section 3, connection budget).
+# One persistent connection per worker thread (system design section 3, connection budget).
 DATABASE_CONNECTION_SECONDS = 600
+# A database that drops packets gives 503 after this, well within the catcher's 10 seconds a try,
+# not after the operating system's TCP timeout. libpq's smallest useful value is 2.
+DATABASE_CONNECT_SECONDS = 2
 DATABASES = {"default": {**DATABASES["default"], "CONN_MAX_AGE": DATABASE_CONNECTION_SECONDS,
-                         "CONN_HEALTH_CHECKS": True}}
+                         "CONN_HEALTH_CHECKS": True,
+                         "OPTIONS": {**DATABASES["default"]["OPTIONS"],
+                                     "connect_timeout": DATABASE_CONNECT_SECONDS}}}
 
 RECEIVER_REDIS_URL = check_redis_url(env("RECEIVER_REDIS_URL"))
 # Proposals awaiting the team (system design section 9).

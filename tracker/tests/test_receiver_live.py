@@ -8,10 +8,12 @@ their apps (COMMITTING_APPS) and the audit tables are never truncated.
 import json
 import re
 import threading
+import time
 from pathlib import Path
 
 import pytest
 from django.conf import settings
+from django.db import connection
 from psycopg import sql
 
 from errors.keys import hash_key
@@ -22,6 +24,7 @@ from receiver.ratelimit import redis_client
 from tests import live_receiver
 from tests.helpers import COMMITTING_APPS, admin_connection, raw_connection
 from tests.receiver_support import (
+    ENDPOINT,
     FIXTURES,
     HTTP_CASES,
     MANIFEST,
@@ -35,6 +38,8 @@ pytestmark = pytest.mark.django_db(transaction=True, available_apps=COMMITTING_A
 CATCHER_INPUTS = json.loads((FIXTURES / "fake_phi" / "catcher_inputs.json").read_text(encoding="utf-8"))
 SCHEMA = json.loads((Path(settings.CONTRACT_V1_DIR) / "report.schema.json").read_text(encoding="utf-8"))
 CONCURRENT = 50
+GOOD = "good/request.json"
+FAKE_SSN = "000-12-3456"
 # Every line the receiver itself writes, with nothing but fixed text, numbers, ids and codes.
 RECEIVER_LINE = re.compile(
     r"report status=\d{3} code=(?:[a-z_]+|-) key_id=(?:\d+|-) app=(?:[a-z0-9-]+|-) latency_ms=\d+ "
@@ -62,6 +67,17 @@ def live_down(django_db_setup, django_db_blocker, tmp_path_factory):
                                  database_port=live_receiver.CLOSED_PORT)
     yield server
     server.stop()
+
+
+@pytest.fixture(scope="module")
+def live_silent(django_db_setup, django_db_blocker, tmp_path_factory):
+    """The same receiver, pointed at a database that accepts connections and never answers."""
+    database = live_receiver.SilentDatabase()
+    server = live_receiver.start(tmp_path_factory.mktemp("live-silent") / "receiver.log",
+                                 database_port=database.port)
+    yield server
+    server.stop()
+    database.close()
 
 
 @pytest.fixture(autouse=True)
@@ -248,6 +264,48 @@ def test_the_server_log_holds_only_fixed_lines(live, live_down) -> None:
     assert "000-12-3456" not in live.log()
 
 
+def test_a_database_that_never_answers_gives_unavailable_in_time(live_silent) -> None:
+    """The connect timeout, not the operating system's, decides: well within the catcher's 10 s."""
+    ring = key_ring()
+    started = time.monotonic()
+    reply = live_receiver.post(live_silent.port, ring["unknown"], payload(GOOD))
+    elapsed = time.monotonic() - started
+    assert (reply.status, reply.json()) == (503, envelope("unavailable"))
+    assert elapsed < 6
+    assert re.search(r"database unavailable \(ConnectionTimeout sqlstate=- constraint=-\)", live_silent.log())
+
+
+def test_gunicorn_withholds_what_a_client_sent(live) -> None:
+    replies = [
+        live_receiver.raw(live.port, b"ZQ / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+        live_receiver.raw(live.port, ENDPOINT.encode().join([b"POST ", b" HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                                             b"Fake Patient: " + FAKE_SSN.encode() + b"\r\n\r\n"])),
+        live_receiver.raw(live.port, b"POST /" + b"p" * 2000 + b" HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+    ]
+    assert [reply[:12] for reply in replies] == [b"HTTP/1.1 400", b"HTTP/1.1 400", b"HTTP/1.1 414"]
+    log = live.log()
+    assert "details withheld" in log
+    for sent in ("ZQ", "Fake Patient", FAKE_SSN, "ppppp", "ip="):
+        assert sent not in log
+
+
+def test_a_receiver_logged_in_as_another_role_refuses_to_work(django_db_setup, tmp_path) -> None:
+    """Under any other role the column grants wouldn't hold, so every report gets 503 (finding 7)."""
+    owner = connection.settings_dict
+    server = live_receiver.start(tmp_path / "receiver.log", extra_env={
+        "TRACKER_DB_USER": owner["USER"], "TRACKER_DB_PASSWORD": owner["PASSWORD"]})
+    try:
+        _, plain = a_key()
+        reply = live_receiver.post(server.port, plain, payload(GOOD))
+        log = server.log()
+    finally:
+        server.stop()
+    assert owner["USER"] != settings.TRACKER_DB_ROLES["receiver"]
+    assert (reply.status, reply.json()) == (503, envelope("unavailable"))
+    assert "database unavailable (WrongRole sqlstate=- constraint=-)" in log
+    assert Event.objects.count() == 0
+
+
 # Concurrency, through gunicorn's workers.
 
 def all_at_once(count: int, send) -> list:
@@ -301,11 +359,15 @@ def test_regressions_counters_and_scrubbed_reports_together_never_deadlock(live)
     invalid_body = payload("bad/unknown_field.json")
     stop = threading.Event()
 
+    resolutions = []
+
     def keep_resolving() -> None:
         with raw_connection() as owner:
             while not stop.is_set():
-                owner.execute("UPDATE issues SET status = 'resolved', resolved_at = now(), "
-                              "resolved_by = 'subject-1' WHERE status = 'unresolved'")
+                resolved = owner.execute("UPDATE issues SET status = 'resolved', resolved_at = now(), "
+                                         "resolved_by = 'subject-1' WHERE status = 'unresolved'").rowcount
+                if resolved:
+                    resolutions.append(resolved)
 
     resolver = threading.Thread(target=keep_resolving, daemon=True)
     resolver.start()
@@ -320,4 +382,7 @@ def test_regressions_counters_and_scrubbed_reports_together_never_deadlock(live)
     issue = Issue.objects.get()
     assert issue.event_count == CONCURRENT // 2 == app.scrubbed_count
     assert app.invalid_report_count == CONCURRENT // 2
+    # The mix really happened: the issue was resolved while reports came in, and one reopened it.
+    assert resolutions
+    assert Issue.objects.filter(pk=issue.pk, regressed_at__isnull=False).exists()
     assert "sqlstate=40P01" not in live.log()
