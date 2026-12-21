@@ -49,7 +49,7 @@ None of these block step 4.
 | Team question | How step 4 handles it |
 |---|---|
 | Where it runs: its own ECS service, or inside the Omni Sentry App | A self-contained Django app plus its own entry point (D1). Only `store.py` and the settings depend on the host, and nothing else imports Django's database layer. |
-| Public or internal endpoint; allow-listed IPs; WAF | The code doesn't change. It never reads the client IP or proxy headers, and it never rate-limits by IP. `RECEIVER_ALLOWED_HOSTS` comes from the environment. The network side belongs in step 10. |
+| Public or internal endpoint; allow-listed IPs; WAF | The code doesn't change. It never reads the client IP or proxy headers, and it never rate-limits by IP. Host names aren't checked (nothing reads them; see section 9). The network side belongs in step 10. |
 | What counts as a malformed key | One function decides: `errors.keys.is_well_formed`, the issued-key format. |
 | Rate per key, burst, failing open or closed | Settings `RECEIVER_RATE_PER_SECOND` (20), `RECEIVER_RATE_BURST` (200) and `RECEIVER_RATE_LIMIT_FAIL_OPEN` (true). Tests cover both open and closed. |
 | Key cache time (how long a revoked key keeps working) | `RECEIVER_KEY_CACHE_SECONDS`, default 30. Settings checks refuse values outside 0 to 60. |
@@ -227,3 +227,27 @@ Where the build differs from this plan or adds to it. Each point has tests.
 - **Known gaps** are each sent in their own test, because they share an `event_id` with `good/request.json`.
 - **Load test.** The results are in `docs/decisions/receiver-load-test/`, a folder with `README.md` and `results.json` rather than a single `.md` file. The driver is stdlib-only (`tracker/tests/load_driver.py`), adapted from `bench.py`, which stays as the step 0 record. The test is marked `load` and deselected unless asked for.
 - **Pins.** redis-py 8.2.1 and the Redis 8.4.10 image. gunicorn 27.0.1 moves into `tracker/requirements.txt`.
+
+## 9. Review fixes
+
+After the code and security reviews of the first seven commits:
+
+- **Database connect timeout.** 2 seconds, so a database that drops packets gives 503, not a hung request. A live test uses a port that accepts connections and never answers.
+- **Role check.** The receiver refuses to work as any role but its own (`WrongRole`, 503), so its column grants always hold. It reads `current_user` in the statement that sets the timeout.
+- **Rate limiter breaker.** After a Redis failure, it decides without Redis for 5 seconds.
+- **gunicorn.**
+  - `tracker/gunicorn.conf.py` sets gthread, request-line and header limits, timeouts and no access log, plus a log filter that keeps only gunicorn's lifecycle lines and withholds the rest.
+  - The live tests run under it.
+  - A buffering proxy that times out slow clients is recorded for step 10.
+- **Host names.** `RECEIVER_ALLOWED_HOSTS` is removed. Nothing reads `Host`, and step 10's load balancer checks it.
+- **Writes.**
+  - A retry with a stored `event_id` is found before it waits for the issue lock; the unique index still decides races.
+  - An issue deleted between its insert and its lock gives 503 (`IssueGone`) rather than a `TypeError`.
+- **Services** are built in `ReceiverConfig.ready()`, once per process, before any request.
+- **Tests.**
+  - The mixed-workload test now proves an issue regressed.
+  - The refill test leaves 200 ms per token.
+  - The harness refuses a Redis that isn't local database 15, because it flushes it.
+- **Recorded, not changed.**
+  - Unknown keys cost a lookup each: a per-IP limit or WAF before any public endpoint (team question 1.4).
+  - The revoked-key delay and the counted-400 writes are accepted as designed.

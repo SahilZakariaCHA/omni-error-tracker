@@ -144,7 +144,8 @@ All times are UTC. Retention uses `received_at` (the receiver's clock), never th
 **Built in step 4.** The code is in `tracker/receiver/` (see `tracker/README.md`), the plan is `docs/plans/step-4.md`, and the local measurements are in `docs/decisions/receiver-load-test/`. The proposals below are settings with these defaults. Placement and public versus internal access are still open, and the code doesn't depend on either. The build added two points:
 
 - the receiver needs a threaded gunicorn worker to keep connections alive, and each thread counts in the connection budget;
-- gunicorn answers a non-numeric `Content-Length` itself.
+- gunicorn answers a non-numeric `Content-Length` itself;
+- gunicorn can't time out slow clients, and the receiver can't rate-limit keys that don't exist. Before any public endpoint, step 10 needs a buffering proxy that times out slow clients, plus a per-IP limit or WAF (team question 1.4).
 
 ### Where it runs
 
