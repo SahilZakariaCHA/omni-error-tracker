@@ -1,0 +1,20 @@
+# Local development. Step 3: Postgres only. Redis joins in step 4, the rest in step 5.
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "127.0.0.1:${TRACKER_DB_PORT:-55432}:5432"
+    volumes:
+      # From Postgres 18 the image keeps its data under /var/lib/postgresql/18/docker.
+      - tracker-pgdata:/var/lib/postgresql
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tracker"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  tracker-pgdata:
