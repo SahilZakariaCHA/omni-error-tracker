@@ -1,0 +1,117 @@
+"""Phase 6: migrations run forward and back, models match migrations, and test data is fake."""
+
+import os
+import re
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+import psycopg
+import pytest
+from django.conf import settings
+
+TRACKER = Path(__file__).resolve().parents[1]
+REPO = TRACKER.parent
+APPS_IN_UNDO_ORDER = ["access", "audit", "alerts", "errors"]
+
+
+def manage(*args: str, database: str | None = None) -> subprocess.CompletedProcess:
+    env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.test"}
+    if database:
+        env["TRACKER_DB_NAME"] = database
+    return subprocess.run([sys.executable, "manage.py", *args], check=False, cwd=TRACKER, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def admin_connection(dbname: str = "postgres") -> psycopg.Connection:
+    db = settings.DATABASES["default"]
+    return psycopg.connect(host=db["HOST"], port=db["PORT"], dbname=dbname, user=db["USER"],
+                           password=db["PASSWORD"], autocommit=True)
+
+
+@pytest.fixture
+def scratch_database():
+    name = f"tracker_migrations_{uuid.uuid4().hex[:8]}"
+    with admin_connection() as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    try:
+        yield name
+    finally:
+        with admin_connection() as conn:
+            conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def snapshot(database: str) -> tuple[set[str], int, int]:
+    """Tables, triggers and table grants in the scratch database."""
+    with admin_connection(database) as conn:
+        tables = {row[0] for row in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
+        triggers = conn.execute("SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal").fetchone()[0]
+        grants = conn.execute("""SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a
+                                 WHERE c.relnamespace = 'public'::regnamespace
+                                   AND a.grantee <> c.relowner""").fetchone()[0]
+    return tables, triggers, grants
+
+
+def migrate_ok(*args: str, database: str) -> None:
+    run = manage("migrate", "--no-input", *args, database=database)
+    assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
+
+
+def test_migrations_go_to_zero_and_back_twice(scratch_database: str) -> None:
+    migrate_ok(database=scratch_database)
+    built = snapshot(scratch_database)
+    assert len(built[0]) == 10 and built[1] == 5 and built[2] > 0
+    for _ in range(2):
+        for app in APPS_IN_UNDO_ORDER:
+            migrate_ok(app, "zero", database=scratch_database)
+        assert snapshot(scratch_database) == ({"django_migrations"}, 0, 0)
+        migrate_ok(database=scratch_database)
+        assert snapshot(scratch_database) == built
+
+
+def test_undoing_the_audit_protection_is_refused_with_rows(scratch_database: str) -> None:
+    migrate_ok(database=scratch_database)
+    with admin_connection(scratch_database) as conn:
+        conn.execute("""INSERT INTO audit_log (actor_subject, actor_name, actor_role, action, object_type,
+                                               object_id, outcome, request_id)
+                        VALUES ('subject-1', 'Sample User', 'admin', 'app.create', 'app', '1', 'allowed', 'r')""")
+    migrate_ok("access", "zero", database=scratch_database)
+    run = manage("migrate", "--no-input", "audit", "0001", database=scratch_database)
+    assert run.returncode != 0
+    assert "audit_log holds rows" in run.stderr
+    assert snapshot(scratch_database)[1] == 5
+
+
+def test_models_match_the_migrations() -> None:
+    run = manage("makemigrations", "--check", "--dry-run")
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+# Fake data only: SSNs start 000, phones are 555-01xx, emails use example domains,
+# addresses come from the documentation ranges.
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+PHONE = re.compile(r"\b\d{3}[-. ]\d{3}[-. ]\d{4}\b")
+IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+FAKE_IP_PREFIXES = ("127.", "192.0.2.", "198.51.100.", "203.0.113.", "0.0.0.0")
+
+
+def scanned_files() -> list[Path]:
+    roots = [TRACKER, REPO / "docker"]
+    return [path for root in roots for path in root.rglob("*")
+            if path.is_file() and path.suffix in {".py", ".sql", ".ini", ".toml", ".yaml", ".json"}
+            and "__pycache__" not in path.parts]
+
+
+def test_test_data_is_fake() -> None:
+    problems = []
+    for path in scanned_files():
+        text = path.read_text()
+        problems += [f"{path.name}: {m.group()}" for m in EMAIL.finditer(text)
+                     if not m.group().endswith(("@example.com", "@example.org", "@example.net"))]
+        problems += [f"{path.name}: {m.group()}" for m in SSN.finditer(text) if not m.group().startswith("000")]
+        problems += [f"{path.name}: {m.group()}" for m in PHONE.finditer(text) if m.group()[4:10] != "555-01"]
+        problems += [f"{path.name}: {m.group()}" for m in IPV4.finditer(text)
+                     if not m.group().startswith(FAKE_IP_PREFIXES)]
+    assert problems == []
