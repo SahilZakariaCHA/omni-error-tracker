@@ -12,6 +12,9 @@ from errors.models import App, Event, Issue
 FINGERPRINT = "v1:" + "ab" * 32
 FRAMES = [{"file": "sample_app/views.py", "function": "index", "line": 10, "in_app": True}]
 WHEN = "2026-12-21T10:00:00Z"
+# Tests that really commit must list their apps, so Django's reset afterwards never
+# truncates the audit tables (their protection refuses TRUNCATE, by design).
+COMMITTING_APPS = ["errors", "alerts"]
 
 
 def refused(make: Callable[[], object]) -> bool:

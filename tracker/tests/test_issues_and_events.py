@@ -8,6 +8,7 @@ from django.db import IntegrityError, connection, transaction
 from errors.models import ISSUE_STATUSES, Event, Issue
 
 from .helpers import (
+    COMMITTING_APPS,
     FINGERPRINT,
     FRAMES,
     WHEN,
@@ -183,7 +184,7 @@ ISSUE_UPSERT = """
 """
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
 def test_twenty_connections_inserting_one_issue_make_one_row() -> None:
     app = an_app()
     errors = run_together(20, lambda conn: conn.execute(ISSUE_UPSERT, [app.pk, FINGERPRINT]))
@@ -191,7 +192,7 @@ def test_twenty_connections_inserting_one_issue_make_one_row() -> None:
     assert Issue.objects.count() == 1
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
 def test_twenty_connections_inserting_one_event_id_make_one_event() -> None:
     issue = an_issue(an_app())
     event_id = uuid.uuid4()
@@ -205,7 +206,7 @@ def test_twenty_connections_inserting_one_event_id_make_one_event() -> None:
     assert Event.objects.count() == 1
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
 def test_writes_locking_issue_then_app_all_commit_with_exact_counts() -> None:
     """The step 4 transaction shape, 20 at once on one issue: no deadlock, nothing lost."""
     issue = an_issue(an_app())
