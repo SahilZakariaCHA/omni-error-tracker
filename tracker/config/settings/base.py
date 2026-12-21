@@ -64,6 +64,9 @@ EXPECTED_PG_MAJOR = int(env("EXPECTED_PG_MAJOR", "18"))
 # The tracker reads the contract files in place; it never keeps a copy.
 CONTRACT_V1_DIR = env("CONTRACT_V1_DIR", str(REPO_DIR / "contract" / "v1"))
 
+# The receiver's rate-limit store. Required by the receiver's entry point (step 4).
+RECEIVER_REDIS_URL = os.environ.get("RECEIVER_REDIS_URL") or None
+
 USE_TZ = True
 TIME_ZONE = "UTC"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
