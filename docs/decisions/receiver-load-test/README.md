@@ -45,7 +45,7 @@ So the slowdown is the machine on the day. The early duplicate check and the rol
 
 - **The planning peak is comfortable.** About 120 writes a second across apps (the high case in the hosting document) runs at a p99 of 60 to 150 ms, depending on the day. That is far inside the catcher's 10-second limit per attempt.
 - **One issue is a serial point.** Every report for the same issue takes that issue's row lock until it commits, so one hot issue stores about 100 to 120 reports a second here. Commit time on WSL's disk is probably most of each step.
-  - That is at least 5× the proposed per-key limit of 20 a second, so a single key can't saturate an issue.
+  - That is about 5× the proposed per-key limit of 20 a second, so a single key can't saturate an issue.
   - Many keys of one app in one environment could, together. They would then queue on the lock, still inside the 3-second statement timeout. A timeout gets 503, and the catcher retries.
 - **Keep-alive needs a threaded worker.** gunicorn's default `sync` worker closes every connection after one response. The deployment (step 10) should use `gthread` or similar. Each thread holds its own database connection, so count workers × threads in the connection budget (system design section 3).
 - **Not measured.** A real network hop, the load balancer, TLS between the load balancer and the tasks, more than one receiver task, and the hosting option's own disk.

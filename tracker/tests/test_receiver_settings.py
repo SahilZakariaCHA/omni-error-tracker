@@ -5,6 +5,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
 from config.checks import check_bool, check_number, check_redis_url
+from tests import live_receiver
 
 PASSWORD = "local-only-redis-password"
 
@@ -115,9 +116,9 @@ def test_django_loggers_that_show_paths_or_hosts_are_dropped() -> None:
 def test_the_services_are_built_when_django_starts() -> None:
     """Built once per process before any request, so threads never race to build them.
 
-    A fresh process proves Django itself calls ready(): no request, no test code in between.
+    A fresh process on the receiver's own settings module proves Django itself calls ready(): no
+    request, no test code in between. It gets the live servers' local, fake environment.
     """
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -127,7 +128,7 @@ def test_the_services_are_built_when_django_starts() -> None:
              "(services.get_contract, services.get_limiter, services.get_key_cache)])")
     tracker = Path(__file__).resolve().parents[1]
     run = subprocess.run([sys.executable, "-c", check], cwd=tracker, capture_output=True, text=True, timeout=60,
-                         env={**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.test"}, check=False)
+                         env=live_receiver.server_environment(), check=False)
     assert run.returncode == 0, run.stderr[-2000:]
     assert run.stdout.strip() == "[1, 1, 1]"
 

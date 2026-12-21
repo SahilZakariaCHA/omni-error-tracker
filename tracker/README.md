@@ -128,7 +128,7 @@ Tests check all of this, including that the triggers stay enabled.
 - **Database role.** The receiver refuses to work as any role but `TRACKER_ROLE_RECEIVER`. The role is read with the statement timeout in each transaction, at no extra round trip. Under another role it answers 503 and logs `WrongRole`.
 - **When the database stops answering.** A database whose packets stop arriving, through a dead route, a failover or a dropped connection, gives 503 within the catcher's 10 seconds, not after the operating system's minutes.
   - A new connection gives up after 2 seconds (`connect_timeout`).
-  - An open, kept-alive connection whose path died is found by TCP keepalives when idle (5 s, then 3 probes 1 s apart). Mid-request it is ended by a 5-second TCP user timeout.
+  - An open, kept-alive connection whose path died is ended mid-request by a 5-second TCP user timeout. When idle, TCP keepalives start probing after 5 s, and Linux drops it about 6 s after its path died. That idle path is configured but not live-tested.
   - A request on such a connection gets 503 after about 7 seconds: 5 for Django's health check, 2 to reconnect.
   - A live test runs the receiver in its own network namespace and drops every packet while a connection is open (`tests/frozen_network.py`).
 - **Redis outages.** After a failure the rate limiter decides without Redis for 5 seconds, failing open or closed as set, so a stalled Redis doesn't slow every report.
@@ -164,7 +164,11 @@ Tests check all of this, including that the triggers stay enabled.
 
 ## Notes for tests
 
-- **The frozen-network test** (`test_an_open_connection_whose_network_dies_gives_unavailable_in_time`) runs the receiver in its own network namespace. It needs unprivileged user namespaces (`unshare -rn`), `ip` and `tc`, which Linux and WSL have. It fails, never skips, without them.
+- **The frozen-network test** (`test_an_open_connection_whose_network_dies_gives_unavailable_in_time`) runs the receiver in its own network namespace. It needs unprivileged user namespaces (`unshare -rn`), `ip`, and `tc` with netem. This WSL machine has them. Docker's default seccomp profile and Ubuntu's AppArmor rule for user namespaces block them, which covers many CI runners and container builds.
+  - Without them the test fails, with the probe's own error. It skips, showing that reason, only when `TRACKER_REQUIRE_NETNS=0` is set: a deliberate choice for a CI job that can't run it.
+  - Its harness is tested in `tests/test_frozen_network_harness.py`.
+  - Its time limit leaves about 2 s of margin (7 s against 9 s). If it ever flakes on a busy machine, widen it to 9.5 s. Without the fix the request takes 20 s or more, so the test still means something.
+- **The gunicorn config tests** load `gunicorn.conf.py` as gunicorn does, so a misspelt setting fails them. They use gunicorn internals (`WSGIApplication`, `load_config_from_file`), and they skip module-level names by hand. A gunicorn upgrade, or a new lower-case helper in the config, may need the test updated. gunicorn is pinned in `tracker/requirements.txt`.
 - **Production layout.** The harness gives the test database to the admin and runs `secure_database` on it, as in production. At the end it hands the database back so Django can drop it.
 - **Acting as a role.** Privilege tests switch role with `SET LOCAL ROLE` inside the test's rolled-back transaction. The switch happens before anything that may fail, so a failed switch can't pass as a refusal. Assertions match `permission denied for table`. The local init file gives the owner `SET TRUE, INHERIT FALSE` membership in the five app roles (not the audit owner). Production doesn't need it.
 - **Audit rows in tests** are written the way the app will write them: as screens, with the actor set for the transaction (`helpers.an_audit_row`). The migration role can't read them, so read them back as `readonly`.

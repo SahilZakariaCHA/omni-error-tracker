@@ -235,9 +235,10 @@ After the code and security reviews of the first seven commits:
 - **Database timeouts.**
   - A new connection gives up after 2 seconds. A live test uses a port that accepts connections and never answers.
   - The final review found that this alone left a kept-alive connection whose path died hanging for minutes, because Django's health check at the start of each request has no timeout.
-  - TCP keepalives (5 s idle, 3 probes 1 s apart) and a 5-second TCP user timeout now end such a connection, so that request gets 503 after about 7 s.
+  - A 5-second TCP user timeout now ends such a connection mid-request, so that request gets 503 after about 7 s.
+  - TCP keepalives start after 5 s idle, so Linux drops an idle dead connection about 6 s after its path died. That path is configured but not live-tested.
   - A live test runs the receiver in its own network namespace (`tests/frozen_network.py`) and drops every packet while a connection is open. It hung past 20 s before the fix, and gives 503 in about 7.5 s after it.
-  - That test needs unprivileged user namespaces, `ip` and `tc`. It fails rather than skipping without them.
+  - That test needs unprivileged user namespaces, `ip`, and `tc` with netem, and it checks exactly those first. Without them it fails with the probe's error. It skips, with that reason, only when `TRACKER_REQUIRE_NETNS=0` is set, for a CI job that deliberately can't run it.
 - **Role check.** The receiver refuses to work as any role but its own (`WrongRole`, 503), so its column grants always hold. It reads `current_user` in the statement that sets the timeout.
 - **Rate limiter breaker.** After a Redis failure, it decides without Redis for 5 seconds.
 - **gunicorn.**
@@ -261,3 +262,16 @@ After the code and security reviews of the first seven commits:
   - The load-test numbers were rerun after the fixes (`docs/decisions/receiver-load-test/`). The code from before the fixes, run the same day, measured the same.
   - The gunicorn config tests now load the file as gunicorn does, so a misspelt setting fails them.
   - The services test checks a fresh process, so it proves Django calls `ready()`.
+- **Review of the frozen-network harness.**
+  - Fixed:
+    - the probe runs the exact commands the test needs, and reports their error;
+    - the `TRACKER_REQUIRE_NETNS=0` opt-out;
+    - the freeze fails at once if the namespace's shell is gone;
+    - stopping waits for the whole process group and escalates to SIGKILL;
+    - the forwarders close cleanly and survive a refused connection;
+    - the keepalive wording;
+    - the load-test ratio;
+    - the services test uses the receiver's own settings.
+  - Recorded in the tracker README's notes for tests:
+    - the frozen-network test's 2-second timing margin;
+    - the gunicorn config tests' use of gunicorn internals.

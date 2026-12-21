@@ -41,7 +41,12 @@ def main(port: int, path: str) -> None:
     while True:
         client, _ = listener.accept()
         upstream = socket.socket(socket.AF_UNIX)
-        upstream.connect(path)
+        try:
+            upstream.connect(path)
+        except OSError:
+            upstream.close()
+            client.close()
+            continue
         join(client, upstream)
 
 
