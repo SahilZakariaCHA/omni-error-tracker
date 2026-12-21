@@ -21,7 +21,7 @@ from errors.models import App, Event, Issue
 from receiver import services
 from receiver.contract import InvalidJson
 from receiver.ratelimit import redis_client
-from tests import live_receiver
+from tests import frozen_network, live_receiver
 from tests.helpers import COMMITTING_APPS, admin_connection, raw_connection
 from tests.receiver_support import (
     ENDPOINT,
@@ -273,6 +273,26 @@ def test_a_database_that_never_answers_gives_unavailable_in_time(live_silent) ->
     assert (reply.status, reply.json()) == (503, envelope("unavailable"))
     assert elapsed < 6
     assert re.search(r"database unavailable \(ConnectionTimeout sqlstate=- constraint=-\)", live_silent.log())
+
+
+def test_an_open_connection_whose_network_dies_gives_unavailable_in_time(tmp_path) -> None:
+    """A kept-alive connection to a database that vanished, as after a failover or a dropped route.
+
+    The TCP user timeout ends the health check on the dead connection and the connect timeout ends
+    the reconnect: 503 within about 7 s, not after the kernel's minutes of retransmission.
+    """
+    _, plain = a_key()
+    with frozen_network.receiver(tmp_path) as server:
+        assert server.post(plain, payload(GOOD)).status == 202
+        server.freeze()
+        started = time.monotonic()
+        reply = server.post(plain, payload("good/no_optional_fields.json"))
+        elapsed = time.monotonic() - started
+        log = server.log()
+    assert (reply.status, reply.json()) == (503, envelope("unavailable"))
+    assert elapsed < 9
+    assert "database unavailable (ConnectionTimeout sqlstate=- constraint=-)" in log
+    assert Event.objects.count() == 1
 
 
 def test_gunicorn_withholds_what_a_client_sent(live) -> None:

@@ -8,27 +8,47 @@ from pathlib import Path
 
 import pytest
 
-CONF = runpy.run_path(str(Path(__file__).resolve().parents[1] / "gunicorn.conf.py"))
+CONF_PATH = Path(__file__).resolve().parents[1] / "gunicorn.conf.py"
+CONF = runpy.run_path(str(CONF_PATH))
 FAKE_SSN = "000-12-3456"
 CLIENT_IP = "192.0.2.77"
 
 
+def gunicorn_settings():
+    """The file as gunicorn itself reads it. A misspelt setting name would be ignored, not kept."""
+    from gunicorn.app.wsgiapp import WSGIApplication
+    from gunicorn.config import Config
+
+    app = WSGIApplication.__new__(WSGIApplication)  # without parsing pytest's command line
+    app.cfg = Config()
+    app.load_config_from_file(str(CONF_PATH))
+    return app.cfg
+
+
+def test_gunicorn_reads_every_setting_in_the_file() -> None:
+    known = set(gunicorn_settings().settings)
+    names = {name for name in CONF if name.islower() and not name.startswith("_") and name != "logging"}
+    assert names - {"filter"} <= known
+
+
 def test_threads_keep_connections_alive() -> None:
-    assert CONF["worker_class"] == "gthread"
-    assert CONF["threads"] >= 2
-    assert CONF["keepalive"] > 30
+    cfg = gunicorn_settings()
+    assert cfg.worker_class_str == "gthread"
+    assert cfg.threads >= 2
+    assert cfg.keepalive > 30
 
 
 def test_requests_are_limited_and_workers_time_out() -> None:
-    assert CONF["limit_request_line"] == 1024
-    assert CONF["limit_request_fields"] == 32
-    assert CONF["limit_request_field_size"] == 2048
-    assert 0 < CONF["timeout"] <= 30
-    assert 0 < CONF["graceful_timeout"] < CONF["timeout"]
+    cfg = gunicorn_settings()
+    assert (cfg.limit_request_line, cfg.limit_request_fields, cfg.limit_request_field_size) == (1024, 32, 2048)
+    assert 0 < cfg.timeout <= 30
+    assert 0 < cfg.graceful_timeout < cfg.timeout
 
 
 def test_there_is_no_access_log() -> None:
-    assert CONF["accesslog"] is None
+    cfg = gunicorn_settings()
+    assert cfg.accesslog is None
+    assert cfg.logconfig_dict["loggers"]["gunicorn.error"]["filters"] == ["withhold"]
     loggers = CONF["logconfig_dict"]["loggers"]
     assert loggers["gunicorn.access"]["handlers"] == ["drop"]
     assert loggers["gunicorn.error"]["filters"] == ["withhold"]

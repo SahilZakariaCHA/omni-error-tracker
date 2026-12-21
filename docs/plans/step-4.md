@@ -232,7 +232,12 @@ Where the build differs from this plan or adds to it. Each point has tests.
 
 After the code and security reviews of the first seven commits:
 
-- **Database connect timeout.** 2 seconds, so a database that drops packets gives 503, not a hung request. A live test uses a port that accepts connections and never answers.
+- **Database timeouts.**
+  - A new connection gives up after 2 seconds. A live test uses a port that accepts connections and never answers.
+  - The final review found that this alone left a kept-alive connection whose path died hanging for minutes, because Django's health check at the start of each request has no timeout.
+  - TCP keepalives (5 s idle, 3 probes 1 s apart) and a 5-second TCP user timeout now end such a connection, so that request gets 503 after about 7 s.
+  - A live test runs the receiver in its own network namespace (`tests/frozen_network.py`) and drops every packet while a connection is open. It hung past 20 s before the fix, and gives 503 in about 7.5 s after it.
+  - That test needs unprivileged user namespaces, `ip` and `tc`. It fails rather than skipping without them.
 - **Role check.** The receiver refuses to work as any role but its own (`WrongRole`, 503), so its column grants always hold. It reads `current_user` in the statement that sets the timeout.
 - **Rate limiter breaker.** After a Redis failure, it decides without Redis for 5 seconds.
 - **gunicorn.**
@@ -251,3 +256,8 @@ After the code and security reviews of the first seven commits:
 - **Recorded, not changed.**
   - Unknown keys cost a lookup each: a per-IP limit or WAF before any public endpoint (team question 1.4).
   - The revoked-key delay and the counted-400 writes are accepted as designed.
+- **Final review, low findings, recorded.**
+  - gunicorn's log filter keeps only an error's class, with no traceback: a known limit in `tracker/README.md`.
+  - The load-test numbers were rerun after the fixes (`docs/decisions/receiver-load-test/`). The code from before the fixes, run the same day, measured the same.
+  - The gunicorn config tests now load the file as gunicorn does, so a misspelt setting fails them.
+  - The services test checks a fresh process, so it proves Django calls `ready()`.

@@ -21,13 +21,19 @@ ALLOWED_HOSTS: list[str] = []
 
 # One persistent connection per worker thread (system design section 3, connection budget).
 DATABASE_CONNECTION_SECONDS = 600
-# A database that drops packets gives 503 after this, well within the catcher's 10 seconds a try,
-# not after the operating system's TCP timeout. libpq's smallest useful value is 2.
+# A database that stops answering gives 503 within the catcher's 10 seconds a try, not after the
+# operating system's minutes of TCP retransmission (libpq connection parameters):
+# - connect_timeout ends a new connection that gets no answer. libpq's smallest useful value is 2.
+# - keepalives find an idle connection whose path died: after 5 s idle, 3 probes 1 s apart.
+# - tcp_user_timeout ends a request waiting on a dead connection, such as Django's health check
+#   at the start of each request, once sent data has gone 5 s unacknowledged.
+# A dead kept-alive connection therefore gives 503 after about 7 s: 5 for the check, 2 to reconnect.
 DATABASE_CONNECT_SECONDS = 2
+DATABASE_TCP_OPTIONS = {"connect_timeout": DATABASE_CONNECT_SECONDS, "keepalives": 1, "keepalives_idle": 5,
+                        "keepalives_interval": 1, "keepalives_count": 3, "tcp_user_timeout": 5000}
 DATABASES = {"default": {**DATABASES["default"], "CONN_MAX_AGE": DATABASE_CONNECTION_SECONDS,
                          "CONN_HEALTH_CHECKS": True,
-                         "OPTIONS": {**DATABASES["default"]["OPTIONS"],
-                                     "connect_timeout": DATABASE_CONNECT_SECONDS}}}
+                         "OPTIONS": {**DATABASES["default"]["OPTIONS"], **DATABASE_TCP_OPTIONS}}}
 
 RECEIVER_REDIS_URL = check_redis_url(env("RECEIVER_REDIS_URL"))
 # Proposals awaiting the team (system design section 9).

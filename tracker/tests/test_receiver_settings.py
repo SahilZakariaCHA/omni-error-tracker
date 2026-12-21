@@ -74,6 +74,18 @@ def test_connecting_to_the_database_is_time_limited() -> None:
     assert options["sslmode"]
 
 
+def test_an_open_connection_whose_path_dies_fails_within_seconds() -> None:
+    """Keepalives find an idle dead connection; the user timeout ends a request waiting on one.
+
+    A dead connection's health check fails after 5 s and the reconnect after 2 s: 503 within 7 s.
+    """
+    options = settings.DATABASES["default"]["OPTIONS"]
+    assert (options["keepalives"], options["keepalives_idle"], options["keepalives_interval"],
+            options["keepalives_count"]) == (1, 5, 1, 3)
+    assert options["tcp_user_timeout"] == 5000
+    assert options["tcp_user_timeout"] / 1000 + options["connect_timeout"] < 10
+
+
 def test_host_names_are_not_checked_here() -> None:
     """Nothing reads Host (no middleware, no absolute URLs). The load balancer checks it (step 10).
 
@@ -101,16 +113,23 @@ def test_django_loggers_that_show_paths_or_hosts_are_dropped() -> None:
 
 
 def test_the_services_are_built_when_django_starts() -> None:
-    """Built once per process before any request, so threads never race to build them."""
-    from django.apps import apps
+    """Built once per process before any request, so threads never race to build them.
 
-    from receiver import services
+    A fresh process proves Django itself calls ready(): no request, no test code in between.
+    """
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
 
-    services.reset()
-    apps.get_app_config("receiver").ready()
-    for getter in (services.get_contract, services.get_limiter, services.get_key_cache):
-        assert getter.cache_info().currsize == 1
-    services.reset()
+    check = ("import django; django.setup(); from receiver import services; "
+             "print([getter.cache_info().currsize for getter in "
+             "(services.get_contract, services.get_limiter, services.get_key_cache)])")
+    tracker = Path(__file__).resolve().parents[1]
+    run = subprocess.run([sys.executable, "-c", check], cwd=tracker, capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.test"}, check=False)
+    assert run.returncode == 0, run.stderr[-2000:]
+    assert run.stdout.strip() == "[1, 1, 1]"
 
 
 def test_the_wsgi_entry_point_uses_the_receiver_settings() -> None:

@@ -70,16 +70,11 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def start(log_path: Path, *, database_port: str | None = None, tls: tuple[Path, Path] | None = None,
-          extra_env: dict[str, str] | None = None, worker_args: list[str] | None = None) -> LiveReceiver:
-    """Starts gunicorn on the test database, as the receiver role.
-
-    database_port overrides the port; tls is (certificate, key); worker_args replace the
-    default worker options.
-    """
+def server_environment(*, database_port: str | None = None, extra_env: dict[str, str] | None = None
+                       ) -> dict[str, str]:
+    """The receiver's environment: the test database, as the receiver role, with local fake values."""
     db = connection.settings_dict
-    port = free_port()
-    env = {
+    return {
         **os.environ,
         "DJANGO_SETTINGS_MODULE": "config.settings.receiver",
         "DJANGO_SECRET_KEY": settings.SECRET_KEY,
@@ -93,6 +88,17 @@ def start(log_path: Path, *, database_port: str | None = None, tls: tuple[Path, 
         "RECEIVER_REDIS_URL": settings.RECEIVER_REDIS_URL,
         **(extra_env or {}),
     }
+
+
+def start(log_path: Path, *, database_port: str | None = None, tls: tuple[Path, Path] | None = None,
+          extra_env: dict[str, str] | None = None, worker_args: list[str] | None = None) -> LiveReceiver:
+    """Starts gunicorn on the test database, as the receiver role.
+
+    database_port overrides the port; tls is (certificate, key); worker_args replace the
+    default worker options.
+    """
+    port = free_port()
+    env = server_environment(database_port=database_port, extra_env=extra_env)
     workers = worker_args or ["--workers", str(WORKERS)]
     certificates = ["--certfile", str(tls[0]), "--keyfile", str(tls[1])] if tls else []
     log = log_path.open("w", encoding="utf-8")
