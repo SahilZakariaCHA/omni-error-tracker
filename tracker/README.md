@@ -24,7 +24,13 @@ cd .. && .venv/bin/pytest                  # contract and catcher tests (no data
   cd tracker && TRACKER_ADMIN_USER=postgres TRACKER_ADMIN_PASSWORD=<admin password> ../.venv/bin/python manage.py secure_database
   ```
 
-  The test run does this itself for the test database.
+  The test run does this itself for the test database. A superuser works as the admin; a non-superuser admin also needs membership in the migration role and the audit owner (step 10 runbook). The command first checks every assumption the protection rests on and refuses, listing each problem:
+  - the database or schema `public` is owned by the migration role;
+  - the audit owner can log in, is missing, or is the migration role or an app role;
+  - the migration role is a superuser or can create roles;
+  - any tracker role is a member of the audit owner.
+- **A database migrated before commit `ee4c8b2`** can't take the later migrations, because the grants migration was rewritten in place before merge. Recreate it: `docker compose down -v`, then start again.
+- **A killed test run** can leave the test database owned by the admin. The next run hands it back automatically before starting.
 
 ## Settings
 
@@ -59,7 +65,7 @@ What the database itself enforces:
 - **An event always matches its issue.** It references (issue, app, environment) together, checked at once, and an issue that still has events can't be deleted.
 - **Deleting an issue tidies up after itself.** Its hourly counts go with it (`ON DELETE CASCADE`), and its alert log rows stay with the issue emptied (`ON DELETE SET NULL`). So cleanup deletes expired events, then empty expired issues, in plain statements. A count therefore lives as long as its issue, at most 13 months.
 - **Allowed values.** Environments come from the contract, and statuses and kinds from fixed lists. App names follow the contract's pattern, fingerprints are `v1:` plus 64 hex characters, and key hashes are 64 hex characters.
-- **Frames are exactly the contract's.** They are a JSON array of at most 50, and each frame has exactly `file`, `function`, `line` and `in_app`, with their JSON types. Nothing else, such as locals or messages, can be stored.
+- **Frames are exactly the contract's.** They are a JSON array of at most 50. Each frame has exactly `file` (a string of at most 200 characters), `function` (at most 128), `line` (null, or a whole number from 1 to 9,999,999) and `in_app` (true or false). Nothing else, such as locals or messages, can be stored.
 - **An issue is resolved exactly when `resolved_at` and `resolved_by` are set.** So a regression must clear both when it reopens an issue (step 4).
 - **The `apps` counters only go up.** A trigger refuses any update that lowers one.
 - **A revoked key stays revoked.** A trigger refuses any change to `revoked_at` or `revoked_by` once set.
@@ -97,13 +103,16 @@ Tests check all of this, including that the triggers stay enabled.
 ## For step 4 (receiver)
 
 - **Key lookup (S7).** Reject a malformed key with `keys.is_well_formed` before any database work. Then look the key up by a single SQL equality on `key_hash`, with `revoked_at IS NULL`. If a later step compares hashes in Python, for example against a cache, use `hmac.compare_digest`. `hash_key` has one scheme today; add a switch on `hash_scheme` before rotating `KEY_HASH_SECRET`. Never log or show the full hash or the key.
+- **Write with raw SQL, not the ORM.** `Event.objects.create` and `Model.save()` are refused under the receiver's column grants. Django reads back `db_default` columns (`received_at`) the receiver may not read, and `save()` writes every column. Use parameterised raw SQL, or `update(...)` / `save(update_fields=...)` on granted columns only. A test pins this.
 - **Database errors in logs (S8).** A refused row's Postgres error can include the row's values ("Failing row contains (…)"), meaning frames, route, task or `key_hash`. Log only the exception class, the SQLSTATE and `error.diag.constraint_name`, never `str(error)`. Never return it in a response either. Step 4 needs a test that a refused report leaves no row values in the logs.
 
 ## Known limits
 
+- **Local role memberships.** The local migration role can become screens or worker, so it can add audit rows or exports with any actor, though never change or delete them. Those memberships exist only for tests and are marked never to be copied to production. More generally, any role allowed to add audit rows can set the session actor itself. The trigger stops code from writing the wrong actor by mistake, not a compromised screens service; Identity login and the screens role's credentials are the control there.
 - **Fixed local passwords (S12).** The local passwords in `docker/postgres/init/01-roles.sql` and `.env.example` are fixed and public in git. They're for a local, loopback-only database and must never be reused elsewhere. The settings refuse `local-only` and `test-only` secrets off loopback, but not database passwords, which belong to the deployment.
 - **CREATEDB locally (S12).** The local migration role has CREATEDB so tests can make their own databases. In production it shouldn't have it.
 - **Admin rights for audit changes.** After `secure_database`, changing the audit tables needs the admin. That's by design.
+- **Pinned search path.** Every tracker function pins `search_path = pg_catalog, pg_temp`, so nothing placed in `public` can stand in for a built-in it calls.
 - **Image pinned by tag, not digest.** `compose.yaml` pins `postgres:18.7` by tag. The tag could be re-pushed with different contents. Pin by digest when an image registry or deployment pipeline is chosen (step 10).
 - **What the admin can still do.** A superuser or the host's admin can still change anything. The 6-year guarantee is the write-once S3 Object Lock export in step 6, not the database.
 - **Export gaps.** Audit row IDs can commit out of order, so step 6's export must leave a lag or lock, so it doesn't skip rows.

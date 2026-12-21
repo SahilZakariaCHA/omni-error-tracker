@@ -4,6 +4,8 @@
   so "tests pass" always means the database was really tested.
 - Lays the test database out as production will be: owned by the admin, then secured by
   `secure_database` (audit tables owned by their NOLOGIN role, no PUBLIC access).
+- Hands a test database left over by a killed run back to the migration role first,
+  so the next run can drop it.
 """
 
 import os
@@ -35,6 +37,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             "Start it with: docker compose up -d postgres",
             returncode=3,
         )
+    from tests.db_admin import hand_back_leftover_database
+
+    test_name = db.get("TEST", {}).get("NAME") or f"test_{db['NAME']}"
+    with connect("postgres", admin=True) as admin:
+        hand_back_leftover_database(admin, test_name, settings.TRACKER_DB_ROLES["owner"])
 
 
 @pytest.fixture(scope="session")

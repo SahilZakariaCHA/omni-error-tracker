@@ -6,8 +6,9 @@ FORWARD = """
 ALTER TABLE issue_hourly_counts
     ADD CONSTRAINT issue_hourly_counts_issue FOREIGN KEY (issue_id) REFERENCES issues (id) ON DELETE CASCADE;
 
--- Each frame is exactly the contract's frame: file, function, line, in_app, with their JSON types.
-CREATE FUNCTION event_frames_valid(frames jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $$
+-- Each frame is exactly the contract's frame: file, function, line, in_app, with their types and limits.
+CREATE FUNCTION event_frames_valid(frames jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE
+    SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     frame jsonb;
 BEGIN
@@ -27,9 +28,21 @@ BEGIN
         END IF;
         IF jsonb_typeof(frame -> 'file') <> 'string'
            OR jsonb_typeof(frame -> 'function') <> 'string'
-           OR jsonb_typeof(frame -> 'line') NOT IN ('number', 'null')
            OR jsonb_typeof(frame -> 'in_app') <> 'boolean' THEN
             RETURN false;
+        END IF;
+        -- The contract's limits: file <= 200 and function <= 128 characters.
+        IF char_length(frame ->> 'file') > 200 OR char_length(frame ->> 'function') > 128 THEN
+            RETURN false;
+        END IF;
+        -- line is null, or a whole number from 1 to 9999999 (no fractions, signs or exponents).
+        IF jsonb_typeof(frame -> 'line') <> 'null' THEN
+            IF jsonb_typeof(frame -> 'line') <> 'number' THEN
+                RETURN false;
+            END IF;
+            IF (frame ->> 'line') !~ '^[1-9][0-9]{0,6}$' THEN
+                RETURN false;
+            END IF;
         END IF;
     END LOOP;
     RETURN true;
@@ -38,7 +51,8 @@ $$;
 ALTER TABLE events DROP CONSTRAINT events_frames_array;
 ALTER TABLE events ADD CONSTRAINT events_frames_valid CHECK (event_frames_valid(frames));
 
-CREATE FUNCTION app_keys_stay_revoked() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION app_keys_stay_revoked() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF OLD.revoked_at IS NOT NULL
        AND (NEW.revoked_at IS DISTINCT FROM OLD.revoked_at OR NEW.revoked_by IS DISTINCT FROM OLD.revoked_by) THEN

@@ -116,6 +116,20 @@ def test_secure_database_command(scratch_database: str) -> None:
     assert snapshot(scratch_database)[1] == TRIGGERS
 
 
+def test_a_leftover_test_database_is_handed_back(scratch_database: str) -> None:
+    """What the harness does at start-up after a killed run left the database with the admin."""
+    from .db_admin import hand_back_leftover_database
+
+    owner = settings.TRACKER_DB_ROLES["owner"]
+    with admin_connection() as admin:
+        admin.execute(f'ALTER DATABASE "{scratch_database}" OWNER TO {os.environ["TRACKER_ADMIN_USER"]}')
+        assert hand_back_leftover_database(admin, scratch_database, owner) is True
+        assert hand_back_leftover_database(admin, scratch_database, owner) is False
+        assert hand_back_leftover_database(admin, "tracker_no_such_database", owner) is False
+    with owner_connection() as conn:
+        conn.execute(f'DROP DATABASE "{scratch_database}"')  # the owner can drop it again
+
+
 def test_models_match_the_migrations() -> None:
     run = manage("makemigrations", "--check", "--dry-run")
     assert run.returncode == 0, run.stdout + run.stderr

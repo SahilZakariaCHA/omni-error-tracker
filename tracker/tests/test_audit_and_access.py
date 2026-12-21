@@ -12,6 +12,7 @@ from errors.models import App, Issue, IssueHourlyCount
 
 from .helpers import (
     AUDIT_INSERT,
+    COMMITTING_APPS,
     admin_connection,
     an_app,
     an_audit_row,
@@ -298,16 +299,17 @@ def test_screens_cannot_write_the_actor_or_the_time(column: str, value: str) -> 
             pytest.fail("screens wrote an audit column it must not")
 
 
-def test_the_actor_lasts_only_for_its_transaction() -> None:
-    with connection.cursor() as cursor:
-        with transaction.atomic():
-            set_actor(cursor, subject="subject-9", name="Sample User", role="admin")
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_the_actor_is_gone_once_its_transaction_commits() -> None:
+    """A pooled connection must never carry one request's actor into the next."""
+    with transaction.atomic(), connection.cursor() as cursor:
+        set_actor(cursor, subject="subject-9", name="Sample User", role="admin")
         cursor.execute("SELECT current_setting('tracker.actor_subject', true)")
-        assert cursor.fetchone()[0] == "subject-9"  # still inside the test's transaction
-    # A new connection never sees it.
-    with admin_connection() as other:
-        assert other.execute("SELECT current_setting('tracker.actor_subject', true)").fetchone()[0] in (None, "")
-        other.rollback()
+        assert cursor.fetchone()[0] == "subject-9"
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('tracker.actor_subject', true)")
+        assert cursor.fetchone()[0] in (None, "")
+    assert "audit actor is not set" in refusal("screens", AUDIT_INSERT, ["issue.view", "allowed", None])
 
 
 def test_worker_cannot_write_the_audit_log() -> None:
@@ -452,3 +454,21 @@ def test_grants_refuse_unsafe_role_names_without_showing_them(name: str) -> None
         GRANTS.check_roles_exist(cursor, ["tracker_receiver", name])
     assert name not in str(error.value)
     assert App.objects.model._meta.db_table == "apps"
+
+
+def test_the_receiver_cannot_use_the_orm_to_insert_events() -> None:
+    """Django also reads back db_default columns (received_at) the receiver may not read.
+    Step 4 writes with raw SQL; see tracker/README.md."""
+    issue = an_issue(an_app())
+    with as_role("receiver"), pytest.raises(ProgrammingError, match=DENIED), transaction.atomic():
+        an_event(issue)
+
+
+def test_every_tracker_function_pins_its_search_path() -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("""SELECT proname, proconfig FROM pg_proc
+                          WHERE pronamespace = 'public'::regnamespace ORDER BY proname""")
+        functions = dict(cursor.fetchall())
+    assert set(functions) == {"apps_counters_never_decrease", "app_keys_stay_revoked", "audit_actor_from_session",
+                              "audit_append_only", "event_frames_valid"}
+    assert all(config == ["search_path=pg_catalog, pg_temp"] for config in functions.values())

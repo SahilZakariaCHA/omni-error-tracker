@@ -264,4 +264,11 @@ The code and security reviews of the first build (findings C1–C8 and S1–S14)
 - **More database rules.** A revoked key can never be reactivated (C6). Frames must be exactly the contract's (S9).
 - **Settings checks.** TLS to Postgres defaults to `verify-full` (S3). Secrets need 32 characters and must differ (S4). Role names must be plain (S5). The key pattern is anchored (S6).
 - **Sharper tests.** Lock-order and deadlock tests (C2). Role switches can't pass as refusals (C3). The real frame-check branch is exercised (C4). Stuck threads fail the run (C5). Coverage of at least 80% is enforced on every tracker run (C7). One test name corrected (C8).
+- **A second review pass** (findings 1–8):
+  - `secure_database` checks every role and ownership assumption before changing anything.
+  - A committed transaction leaves no actor behind.
+  - Functions pin their `search_path`.
+  - Frames enforce the contract's line range and string lengths.
+  - A killed test run cleans up after itself.
+  - The ORM caveat for step 4 and the local-only memberships are documented.
 - **Recorded, not changed.** S7 and S8 are in the step 4 outline. S12 and the image digest pin are known limits in `tracker/README.md`. `.env.*` files are git-ignored (S13).

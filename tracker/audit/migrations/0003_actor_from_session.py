@@ -12,7 +12,8 @@ from django.db import migrations
 refuse_if_audit_rows = importlib.import_module("audit.migrations.0002_append_only").refuse_if_audit_rows
 
 FORWARD = """
-CREATE FUNCTION audit_actor_from_session() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION audit_actor_from_session() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     NEW.actor_subject := nullif(current_setting('tracker.actor_subject', true), '');
     NEW.actor_name := nullif(current_setting('tracker.actor_name', true), '');

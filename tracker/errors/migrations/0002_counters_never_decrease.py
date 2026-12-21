@@ -1,7 +1,8 @@
 from django.db import migrations
 
 FORWARD = """
-CREATE FUNCTION apps_counters_never_decrease() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION apps_counters_never_decrease() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF NEW.scrubbed_count < OLD.scrubbed_count
        OR NEW.invalid_report_count < OLD.invalid_report_count

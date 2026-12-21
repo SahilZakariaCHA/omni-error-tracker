@@ -131,6 +131,9 @@ FRAME = FRAMES[0]
         [{**FRAME, "file": 1}], [{**FRAME, "function": None}],
         [{**FRAME, "line": "10"}], [{**FRAME, "in_app": "yes"}],
         [FRAME, {**FRAME, "extra": True}],
+        [{**FRAME, "line": 1.5}], [{**FRAME, "line": -3}], [{**FRAME, "line": 0}],
+        [{**FRAME, "line": 1e30}], [{**FRAME, "line": 10_000_000}],
+        [{**FRAME, "file": "f" * 201}], [{**FRAME, "function": "f" * 129}],
     ],
 )
 def test_frames_must_be_an_array_of_at_most_50_contract_frames(frames: object) -> None:
@@ -162,9 +165,13 @@ def test_the_frame_keys_are_the_contracts() -> None:
     assert frame["additionalProperties"] is False
 
 
-@pytest.mark.parametrize("line", [None, 1])
+@pytest.mark.parametrize("line", [None, 1, 9_999_999])
 def test_valid_frames_are_accepted(line) -> None:
     an_event(an_issue(an_app()), frames=[{**FRAME, "line": line}, {**FRAME, "in_app": False}])
+
+
+def test_frames_at_the_contracts_length_limits_are_accepted() -> None:
+    an_event(an_issue(an_app()), frames=[{**FRAME, "file": "f" * 200, "function": "f" * 128}])
 
 
 def test_fifty_frames_are_allowed() -> None:
@@ -277,9 +284,10 @@ def test_writes_locking_issue_then_app_all_commit_with_exact_counts() -> None:
 
 @pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
 def test_locking_in_opposite_orders_is_caught_as_a_deadlock() -> None:
-    # Long enough that both sides hold their first lock before asking for the second.
-    hold_seconds = 0.5
     """Shows the test above could fail: the reverse order on one side deadlocks."""
+    # Long enough that both sides hold their first lock before asking for the second
+    # (Postgres checks for deadlocks after its default deadlock_timeout of 1 s).
+    hold_seconds = 0.5
     issue = an_issue(an_app())
     orders = [("issues", "apps"), ("apps", "issues")]
     ids = {"issues": issue.pk, "apps": issue.app_id}
