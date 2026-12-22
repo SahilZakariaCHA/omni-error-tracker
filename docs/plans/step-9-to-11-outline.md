@@ -25,7 +25,7 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | # | Item | Source |
 |---|---|---|
 | H1 | Apps' own CloudWatch logs aren't covered by this project. Celery and `logger.exception` print error messages there, which may hold patient data | Step 5, C2 |
-| H2 | The fake-PHI scan covers every table, container log and Redis. Steps 6 to 8 extend it to the jobs, emails, sessions and pages. Step 9 runs all of it at once | Step 5, phase 5; step 6, 9b; step 7, phase 6; step 8, 8b 9a |
+| H2 | The fake-PHI scan covers every table, container log and Redis. Steps 6 to 8 extend it to the jobs, emails, sessions and pages. Step 9 runs all of it at once | Step 5, phase 5; step 6, 9b; step 7, phase 6; step 8, 8b 9a3 |
 | H3 | Retention periods to confirm: events 90 days, hourly counts and alert log 13 months | Step 6, section 4 |
 | H4 | Object Lock for 6 years needs approval. It can't be undone | Step 6, section 4 and risks |
 | H5 | `verify_audit_exports` is the tool for the audit restore test. Without the database it can't tell that the newest files are missing, unless it is given the last checksum. **Keep that checksum somewhere other than the export bucket** | Step 6, section 5 |
@@ -37,7 +37,7 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H11 | Someone who loses access at Identity keeps it here for up to 8 hours | Step 8, section 4 |
 | H12 | Which Identity tier gets which role | Step 8, D6 and risks |
 | H13 | Client IP in the audit log: empty until decided | Step 8, section 4 |
-| H14 | What the audit log doesn't record: sessions nobody came back to, plain visits without a session, unknown addresses | Step 8, 5.4 |
+| H14 | What the audit log doesn't record: sessions nobody came back to, plain visits without a session, unknown addresses, and the "seconds left" address that the session warning asks | Step 8, 5.4 |
 
 ### To step 10
 
@@ -59,7 +59,7 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H28 | Alarms on `unknown_24h`, `not_sent`, `suppressed_cap` (not alerts suppressed because their issue was closed), repeated mail failures and the oldest `pending` alert. H23's alarm for `send_alerts` must allow for a slow run, which makes up to 5 runs log `skipped` | Step 7, section 8 |
 | H29 | OIDC settings go to the screens only | Step 8, section 8 |
 | H30 | No query strings in load balancer logs: Identity's callback carries a one-use code | Step 8, 5.5 |
-| H31 | A per-IP limit on `/sign-in/`, which also stops strangers filling the audit log | Step 8, sections 6 and 9 |
+| H31 | A per-IP limit on `/sign-in/` **and its callback, in place before the screens open**. Without it, a stranger can fill the audit log and hold up the screens. A check on staging proves it on the callback too: nothing in the tracker can | Step 8, 5.4 and sections 6 and 9 |
 | H32 | A limit of 20 connections on the screens role | Step 8, 5.9 |
 | H33 | A trusted header for client IPs, if compliance wants them stored | Step 8, section 4 |
 | H34 | Encrypted backups: they hold live session IDs | Step 8, risks |
@@ -68,6 +68,7 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H37 | If a pooler is added, the screens' time limits move to the role | Step 8, risks |
 | H39 | When email is turned on, someone confirms that a first email arrived. Bounces go to a mailbox someone reads, or raise an alarm. "Sent" only means that the mail server accepted it | Step 7, section 8 |
 | H40 | After restoring a backup, and **before the `jobs` worker starts**, every `pending` alert becomes `failed`, with an empty `sent_at` set to its `created_at`. Otherwise alerts emailed after the backup go out again | Step 7, section 8 |
+| H41 | Step 10's plan says where TLS ends for the screens. Forms work either way, because the tracker takes its trusted address from `SCREENS_BASE_URL` | Step 8, 5.2 |
 
 ### To step 11
 
@@ -202,7 +203,7 @@ All of it, for the first app and its first environment. **Items 1 to 15 are chec
 5. TLS with verified certificates on every hop: app to load balancer, load balancer to task, task to Postgres, Redis and mail.
 6. Postgres, its backups and the export bucket are encrypted with our own key.
 7. Only the ingest address is reachable from outside. Postgres and Redis accept only our services.
-8. In front of the receiver: a buffering proxy, a slow-client timeout, a per-IP limit and a `Host` check (E1, E2).
+8. In front of the receiver: a buffering proxy, a slow-client timeout, a per-IP limit and a `Host` check (E1, E2). In front of the screens, before they open: a per-IP limit on `/sign-in/` and its callback (H31).
 9. The roles were made from the runbook, with new passwords. `secure_database` has run since the last migration (E3, E4).
 10. Postgres's log settings are in place (H16), and no log holds a query string, key or stored value (H30).
 
@@ -257,7 +258,7 @@ Email isn't on the list. Without a mail server, alerts wait in the database and 
 3. CI: the suites, an image build and a vulnerability scan. The frozen-network test may need its opt-out there.
 4. Terraform: network and keys, then the database and Redis, then the bucket. The rate limiter and the job queue need separate Redis database numbers. If ElastiCache is chosen, check first that the chosen setup allows a second one, or plan a second Redis.
 5. The roles runbook, the first migration, `secure_database`.
-6. Terraform: services, load balancers, proxy, limits (H15, H20, H21, H26, H27, H29, H32).
+6. Terraform: services, load balancers, proxy, limits (H15, H20, H21, H26, H27, H29, H31, H32), and where TLS ends for the screens (H41).
 7. Logs, alarms and their tests, including where bounces go (H39).
 8. Identity sign-in on staging, with real roles.
 9. Backup, restore, rollback and load tests. This is where 9b happens.
