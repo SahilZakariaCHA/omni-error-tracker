@@ -372,7 +372,7 @@ The answer to a mismatch is 409: the current page, with "Sample User changed thi
 - **Create.** The key appears once, in the answer to the POST, with "Copy it now. It can't be shown again", and where it goes (`OMNI_ERROR_KEY`). It isn't put in the session to survive a redirect, because that would store it in plain form. It is plain text on the page, not an input that a browser might remember. A "Copy key" button copies it and says so in a `role="status"` area. Without JavaScript the button isn't shown.
 - **Refresh or double-click.** The new-key check in 5.7 catches both: "A key was already created. If you didn't copy it, revoke it and create another."
 - **Never stored or logged.** Only the HMAC and the 8-character prefix are stored. No log line, error page or audit row holds the key or its hash.
-- **Revoke.** A page of its own names the prefix, app and environment, and how many other keys are live. For the last live key, a box must be ticked: "Reports from sample-app in production will be refused." It says the key can keep working for up to a minute, because of the receiver's cache.
+- **Revoke.** A page of its own names the prefix, app and environment, and how many other keys are live. For the last live key, a box must be ticked: "Reports from sample-app in production will be refused." It says the key can keep working for 30 seconds by default, and 60 at most, because of the receiver's cache.
 - **Rotation.** The page gives the safe order: create, deploy, check that reports arrive, revoke. It says plainly that the tracker doesn't know which key an app is using.
 
 ### 5.9 Database limits
