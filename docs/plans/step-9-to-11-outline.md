@@ -55,8 +55,8 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H24 | The first cleanup in each environment starts with `--dry-run` | Step 6, D12 |
 | H25 | Backups, because cleanup can't be undone | Step 6, risks |
 | H26 | Mail settings go to `jobs` only, and only `jobs` may reach the mail server | Step 7, section 8 |
-| H27 | A stop timeout of 120 seconds for `jobs`, so a deploy doesn't kill a send | Step 7, section 8 |
-| H28 | Alarms on `unknown_24h`, suppressed alerts, repeated mail failures and the oldest `pending` alert | Step 7, section 8 |
+| H27 | A stop timeout of 120 seconds for `jobs`, Fargate's maximum. It covers a send that has already started, but not the slowest run (290 seconds). With a very slow mail server, a deploy can leave one alert as "may have been sent" | Step 7, sections 5 and 8 |
+| H28 | Alarms on `unknown_24h`, `not_sent`, `suppressed_cap` (not alerts suppressed because their issue was closed), repeated mail failures and the oldest `pending` alert. H23's alarm for `send_alerts` must allow for a slow run, which makes up to 5 runs log `skipped` | Step 7, section 8 |
 | H29 | OIDC settings go to the screens only | Step 8, section 8 |
 | H30 | No query strings in load balancer logs: Identity's callback carries a one-use code | Step 8, 5.5 |
 | H31 | A per-IP limit on `/sign-in/`, which also stops strangers filling the audit log | Step 8, sections 6 and 9 |
@@ -66,6 +66,8 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H35 | A tight limit on who can change production settings: a different `OIDC_ISSUER` would be a way in | Step 8, 5.2 |
 | H36 | The connection budget is now 65 steady and 124 with everything deploying | Step 8, 5.9 |
 | H37 | If a pooler is added, the screens' time limits move to the role | Step 8, risks |
+| H39 | When email is turned on, someone confirms that a first email arrived. Bounces go to a mailbox someone reads, or raise an alarm. "Sent" only means that the mail server accepted it | Step 7, section 8 |
+| H40 | After restoring a backup, and **before the `jobs` worker starts**, every `pending` alert becomes `failed`, with an empty `sent_at` set to its `created_at`. Otherwise alerts emailed after the backup go out again | Step 7, section 8 |
 
 ### To step 11
 
@@ -166,7 +168,7 @@ A written process, run by an admin and recorded, with no delete button. For comp
 2. `remove_report` and its tests, if you agree.
 3. The full fake-PHI run: catcher, database, Redis, screens, emails and every log, with planted values found in each place.
 4. Security review of the whole code base: secrets in the repo and its history, dependency vulnerabilities, grants, headers.
-5. Documents: the removal process, a restore runbook (including where the last export checksum is kept, H5), secret storage and rotation (E7), and who has access to what.
+5. Documents: the removal process, a restore runbook (including where the last export checksum is kept, H5, and the step for `pending` alerts, H40), secret storage and rotation (E7), and who has access to what.
 6. The approval meeting: A1 to A15.
 
 **9b, on staging, with fake data**
@@ -217,7 +219,7 @@ All of it, for the first app and its first environment. **Items 1 to 15 are chec
 16. A load test through the real load balancer holds 120 reports a second with nothing lost.
 17. A deploy and a rollback have been done under load, with no report lost.
 
-Email isn't on the list. Without a mail server, alerts wait in the database and the issues are still on the screens. Once email is turned on, alerts older than 24 hours are marked as not sent. It is needed for the pilot's second week.
+Email isn't on the list. Without a mail server, alerts wait in the database and the issues are still on the screens. Once email is turned on, the first run marks alerts older than 24 hours as not sent, so expect the `not_sent` alarm then. Someone confirms that a first email arrived (H39). It is needed for the pilot's second week.
 
 ### What it needs
 
@@ -256,7 +258,7 @@ Email isn't on the list. Without a mail server, alerts wait in the database and 
 4. Terraform: network and keys, then the database and Redis, then the bucket. The rate limiter and the job queue need separate Redis database numbers. If ElastiCache is chosen, check first that the chosen setup allows a second one, or plan a second Redis.
 5. The roles runbook, the first migration, `secure_database`.
 6. Terraform: services, load balancers, proxy, limits (H15, H20, H21, H26, H27, H29, H32).
-7. Logs, alarms and their tests.
+7. Logs, alarms and their tests, including where bounces go (H39).
 8. Identity sign-in on staging, with real roles.
 9. Backup, restore, rollback and load tests. This is where 9b happens.
 
@@ -435,7 +437,7 @@ For you, when you review it. They aren't in the tables below, which cover steps 
 | 6 | D12 | A dry run for the first cleanup | Accepted |
 | 7 | D1 | Never send twice, even if one email is lost | Accepted |
 | 7 | D2 | A job each minute, no message per alert | Accepted |
-| 7 | D3 | Retry only when the email certainly didn't go out | Accepted |
+| 7 | D3 | Retry only when the email certainly didn't go out | Accepted, then the waits count from each refusal, after your step 7 review |
 | 7 | D4 | Email content | Accepted **with your change**: error type off by default |
 | 7 | D5 | Over 30 an hour: new issues wait for a free slot, up to 24 hours; regressions and spikes are stored, not sent | Accepted **with your change** |
 | 7 | D6 | No email for an issue already closed | Accepted |
