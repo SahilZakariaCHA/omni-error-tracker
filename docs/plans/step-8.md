@@ -35,7 +35,7 @@ When this step is done:
 | F6 | "Who" columns hold the Identity subject, an opaque ID. There is no user table. | Names come from the newest audit row with that subject. No user table is added. |
 | F7 | Screens can't delete a rule (tested), and step 6 lets an app's own rule replace the general one even when disabled. | An app's own rule is permanent: it can be turned off, but the app never goes back to the general rule. The page says so before one is added. |
 | F8 | `alert_log` doesn't record *why* an alert was suppressed. | The page lists the possible reasons and doesn't guess. |
-| F9 | **Nobody can delete a report on purpose.** Only cleanup can, when it expires. | If a patient's name shows up in a report, the screens can't remove it. That needs a process (section 4). |
+| F9 | **Nobody can delete a report on purpose.** Only cleanup can, when it expires. | If a patient's name shows up in a report, the screens can't remove it. That needs a written process, run by an admin (section 8). |
 | F10 | `gunicorn.conf.py` is tuned for the receiver: 1,024-byte request lines and 2,048-byte headers. | Too small for a sign-in callback or a browser's cookies. The screens get their own file, sharing its log filter. |
 | F11 | Django's session table holds live session IDs in plain form. The readonly role "reads everything". | Only screens gets access to that table, not readonly. This is **the first change to the privilege map since step 3**. |
 | F12 | The system design calls Identity's protocol unknown. **The Omni Sentry App already signs in with OpenID Connect** (authorization code with PKCE and a client secret) and reads a `tier` claim with values `super_admin`, `admin`, `manager` and `member`. | The adapter is OIDC. IT still has to confirm it for this app. |
@@ -44,7 +44,7 @@ When this step is done:
 
 ## 3. Decisions I need from you
 
-Approving this plan accepts the recommendations.
+**All accepted on 2026-12-22**, with review changes to 5.1, 5.3, 5.4, 5.7 and section 8.
 
 | # | Decision | Recommendation |
 |---|---|---|
@@ -74,7 +74,7 @@ None block building. The first six block opening the screens in production.
 | Are `sub` (stable, never reused) and `name` always sent? Does `tier` need the `email` scope? | IT | We ask for `openid profile` only. A missing name falls back to the subject. A missing subject is refused |
 | After the idle limit, must the person type their password again? Is MFA enforced? | Compliance, IT | `OIDC_MAX_AGE_SECONDS`, empty by default. If set, it is sent and the token's `auth_time` is checked |
 | Someone loses access at Identity: how fast must they lose it here? | Compliance | At most 8 hours, the session maximum. Faster needs a sign-out call from Identity |
-| **A patient's name is found in a report: who is told, and who removes it?** (F9) | Compliance | The page says to tell the compliance owner. No delete button until this is decided |
+| **A patient's name is found in a report: who is told, and who removes it?** (F9) | Compliance | The page says to tell the compliance owner. Step 9 writes the removal process (section 8). There is no delete button |
 | Session limits | Compliance | `SCREENS_IDLE_MINUTES` (15, from 5 to 30) and `SCREENS_SESSION_HOURS` (8, from 1 to 12) |
 | Client IP in the audit log | Compliance | Left empty. The value must come from a trusted proxy header, which step 10 defines |
 | Internal network only, or public behind Identity | IT | No code depends on it. I recommend internal |
@@ -122,7 +122,8 @@ A person with two roles has both sets. Admins don't see the audit log unless the
 On every page:
 
 - **No permission:** 403, "You don't have access to this page", with the person's role and a link back to what they can see. It doesn't say whether the item exists. Buttons a person can't use aren't shown, but the server decides.
-- **Not signed in:** redirect to sign-in, then back to the page they wanted.
+- **Not signed in, opening a page:** redirect to sign-in, then back to the page they wanted.
+- **Not signed in, sending a form** (no session, or an expired one): never a redirect, because `form-action 'self'` can block one that ends at Identity. The answer is a plain 403 page, "You've been signed out. Nothing was saved", with a sign-in link. It repeats nothing that was typed.
 - **Database or audit log unavailable:** 503, "Nothing was shown or changed", with the request ID. This page is fixed text and needs no database.
 - **Loading** doesn't apply: pages arrive complete. They never refresh themselves, which would keep an abandoned session alive.
 
@@ -215,14 +216,15 @@ Whoever can change production's settings could still point it at another HTTPS i
 - Cookie: `HttpOnly`, `Secure`, `SameSite=Lax` and no domain, so other Omni sites never receive it. Off loopback, its name starts `__Host-`, so they can't plant one either. `Lax`, because the link in an alert email must work for someone already signed in.
 - Both limits are checked on the server. Activity is written at most once a minute.
 - Roles are worked out on every request from the stored claim, so a new `SCREENS_ROLE_MAP` applies at once.
-- Expired sessions are deleted at each sign-in. No job is needed, and the cleanup role gets nothing new.
+- An expired session is refused at once, but its row stays for 24 hours, so that a person coming back can be recorded (5.4). Each sign-in deletes the rows older than that. No job is needed, and the cleanup role gets nothing new.
+- So our own two limits decide what is expired. Django's expiry date is set to the 8-hour maximum plus 24 hours, because Django won't load a session past it. The cookie has no expiry date, so the browser still sends it.
 - The CSRF secret lives in the session, so there is no second cookie.
 
 ### 5.4 The guard and the audit log
 
 Every page goes through one guard, which takes its permission and its audit action when the address is declared.
 
-1. Find the person from the session. None: go to sign-in.
+1. Find the person from the session. None, or expired: a GET goes to sign-in, and a POST gets the "signed out" page (5.1). This comes before the CSRF check, whose secret went with the session; otherwise the person would see a CSRF error instead.
 2. Open one transaction. Check that the database role is screens. Set the audit actor.
 3. Check the permission. If refused, write a `denied` row, commit and answer 403.
 4. Write the audit row, read the data, **build the whole page**, and commit. Only then is anything sent.
@@ -240,11 +242,13 @@ Middleware refuses any view that didn't come through the guard, so a forgotten c
 | Audit search | `audit.search` | Which fields were searched, never what was typed |
 | Sign-in and out | `auth.sign_in`, `auth.sign_out`, `auth.expired` | None |
 | Refusals | The same action, with outcome `denied` | The ID asked for |
-| An item that doesn't exist | `issue.missing` and so on | The ID asked for |
+| An item that doesn't exist | `issue.missing` and so on | The ID asked for, or `out-of-range` |
 
 - **One row per request.** A form with errors, or a change refused because someone else got there first, only shows the page again, so it is recorded as a view.
+- **IDs too large for the database** (over 9,223,372,036,854,775,807) are items that don't exist: 404, never 503. The guard checks the digits as text, before any number or query is made from them. The row, `denied` ones included, says `out-of-range` instead of the number, so it always fits its 100 characters. In a filter or paging link, such an ID is an unknown value and the default is used. In a form it is an error or a mismatch. A wanted page with such an ID isn't kept for after sign-in.
 - **Failed sign-ins** use the actor `anonymous` ("Not signed in", role `none`). The adapter refuses a real subject with that name. Only a callback with a valid sign-in cookie is recorded. A plain visit without a session is a redirect, not a refusal, and isn't recorded: audit rows last 6 years, and a stranger mustn't be able to add them by the thousand.
-- **Not recorded:** `/healthz`, static files, starting a sign-in, "stay signed in", unknown addresses, and wrong methods (405).
+- **Expired sessions.** `auth.expired` means "someone used a session after it ended". It is recorded, as `denied` and with that person as the actor, for the first request within 24 hours of the 8-hour maximum, whichever limit was passed. That request deletes the session, and only the one that deletes it writes the row, so two tabs give one row. **A session nobody comes back to gets no row** when a later sign-in deletes it: nobody did anything, and a row would carry the time of the deletion, not of the expiry. The person's last recorded action is already in the log.
+- **Not recorded:** expired sessions deleted at sign-in, `/healthz`, static files, starting a sign-in, "stay signed in", unknown addresses, and wrong methods (405).
 
 ### 5.5 Untrusted text and patient data
 
@@ -317,8 +321,10 @@ Each form carries what the person saw. The server locks the row, compares, and c
 | Rule | `updated_at` |
 | App | Display name and on/off |
 | New rule | Step 6's unique index: "This app already has a rule of this kind" |
-| New key | The newest key ID for that app and environment, with the app's row locked |
+| New key | The newest key ID for that app and environment, with the app's row locked `FOR NO KEY UPDATE` |
 | Revoke | Updates only a live key; otherwise shows who revoked it and when |
+
+**An app's row is always locked with `FOR NO KEY UPDATE`**, for a new key and for an edit. A plain `FOR UPDATE` would block new issues for that app, because storing one checks that its app exists. The weaker lock still makes two admins wait for each other. Only a scrubbed report waits too, because it raises the app's counter, and the lock is held only for a moment.
 
 The answer to a mismatch is 409: the current page, with "Sample User changed this at 10:31. Nothing was saved." For a rule, what was typed stays beside the new values. A lock that can't be had within 2 seconds gives 503, "Busy, try again".
 
@@ -440,15 +446,20 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
   - each view and each refusal writes exactly one row;
   - **if the audit row is refused, the answer is 503 and holds none of the page**, and a change is undone;
   - the same when the commit fails;
-  - a refusal whose row can't be written gives 503.
+  - a refusal whose row can't be written gives 503;
+  - **for every address with an ID, listed from the URL configuration so that new ones join by themselves: the largest valid ID, one more, and 5,000 digits each give 404 and one row that fits** (403 without permission), for GET and POST. The same values in the filter, paging and form fields never give 503.
 - Commit: `feat: show nothing without an audit row`.
 
 **Phase 4c: session limits and CSRF**
 - Tests:
   - just inside and just past both limits;
-  - an expired session gives one `auth.expired` row;
+  - coming back after either limit gives one `auth.expired` row with the right person, also from two tabs at once, and also when someone else signed in meanwhile;
+  - a sign-in deletes sessions past the 24 hours without a row, and leaves newer ones;
+  - an expired session never opens a page, even though its row is still there;
+  - if the `auth.expired` row can't be written, the answer is 503;
   - changing the role map changes access on the next request;
-  - a POST without a CSRF token is refused and recorded;
+  - **a POST with no session, an unknown one or an expired one gets the "signed out" page: 403, no `Location` header, nothing changed and nothing typed repeated.** Tested for every address that takes a POST, with and without a CSRF token;
+  - a POST with a live session but no CSRF token is refused and recorded;
   - a session ID from before sign-in never survives it.
 - Commit: `feat: end idle and old sessions`.
 
@@ -553,7 +564,8 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
   - **`create_key` works as `tracker_screens`** (F1), and its existing tests pass unchanged;
   - the key works against the real receiver;
   - **the key and its hash are in no table (the hash only in its column), log, audit row, session, address or later page**, also when the insert fails;
-  - a refresh, a double-click and two admins at once each create one key.
+  - a refresh, a double-click and two admins at once each create one key;
+  - **while a key's transaction is held open with the app locked, the real receiver stores a report that creates a new issue for that app, and answers 202.** The same for an app edit.
 - Commit: `feat: create app keys, shown once`.
 
 **Phase 3b: revoke a key**
@@ -601,6 +613,7 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
   - each main task works with the keyboard alone, in a sensible order, with visible focus;
   - at 320px wide, and with text at 200%, nothing is cut off;
   - no content security policy error in the console, and an injected script doesn't run;
+  - **a form sent after the session ended**, by signing out in another tab and by expiry (with JavaScript off, so the old page is still there): the "signed out" page appears, nothing changed, the console has no `form-action` error, and its link leads through Identity;
   - after sign-out, Back shows no report;
   - the warning appears, is announced, doesn't take focus, and the page is replaced at the end.
 - Commit: `test: check the screens with a keyboard, axe and a real browser`.
@@ -634,7 +647,8 @@ Listed here only. Made in 8b's phase 9b, once you approve.
 | `system-design.md` 5, audit | What isn't recorded, the `anonymous` actor, and rule values in `action` |
 | `system-design.md` 7 and 9 | Identity uses OIDC, once IT confirms; the new questions in section 4 |
 | `docs/build-plan.md` | Step 8 becomes 8a and 8b |
-| Step 9 | Compliance decides on F9, F14 and the 8-hour limit |
+| Step 9 | Compliance decides on F14 and the 8-hour limit |
+| Step 9 | **A written process for removing a report that holds a patient's name (F9)**, run by an admin in the database and recorded. It says who approves it, the exact steps, where else a copy may be (the alert email, backups), and what the record holds: who, when, why and which IDs, never the text. No delete button |
 | Step 10 | The OIDC settings go to the screens only. No query strings in load balancer logs. A per-IP limit on `/sign-in/`. A 20-connection limit on the screens role. The trusted header for client IPs |
 
 ## 9. Risks
@@ -643,10 +657,10 @@ Listed here only. Made in 8b's phase 9b, once you approve.
 |---|---|
 | IT's answers differ from what the Sentry App does | One adapter; its tests describe the behaviour, so only `identity.py` changes |
 | No tier fits "developer" or "auditor", so too many people get too much | An explicit map with no default. Compliance sees it before production |
-| A patient's name is visible in a report | Known gap: sign-in, roles, audit, the note on the page. Removal needs F9's process |
+| A patient's name is visible in a report | Known gap: sign-in, roles, audit, the note on the page. Removal follows step 9's written process |
 | The audit log is down, so nobody can see errors | Accepted: the design requires it. Alert emails still go out |
 | Someone keeps a page open or takes a screenshot | Outside our control. The page is replaced when the session ends |
-| A database dump holds live session IDs | They last at most 8 hours, only screens can read them, and backups are encrypted (step 10) |
+| A database dump holds live session IDs | They work for at most 8 hours, only screens can read them, and backups are encrypted (step 10) |
 | Strangers fill the audit log through failed sign-ins | Only callbacks with our signed cookie count, plus the network limits in step 10 |
 | Screens hold an issue's lock and reports get 503 | Pages are built after the lock is released; a 5-second idle limit; a live test |
 | A pooler such as PgBouncer drops the connection limits | The limits are read back in a test. If one is added, set them on the role instead |
@@ -654,7 +668,7 @@ Listed here only. Made in 8b's phase 9b, once you approve.
 
 ## 10. Assumes from steps 5, 6 and 7
 
-None of these is finished: step 5 has its plan and phase 1, and steps 6 and 7 are plans only. `step-7.md` wasn't committed when I wrote this. Recheck before building.
+None of these is finished: step 5 has its plan and phase 1, and steps 6 and 7 are plans only. Section 10 was rechecked against the committed `step-7.md` (`cbf4dff`). Recheck all three before building.
 
 **Step 5**
 - One image holds all of `tracker/`, and nothing from the repo root's `dev/`.
@@ -672,8 +686,17 @@ None of these is finished: step 5 has its plan and phase 1, and steps 6 and 7 ar
 **Step 7**
 - `SCREENS_BASE_URL` exists, with its checks. The screens use the same variable, and the link is `/issues/<id>/`.
 - `failed` with a `sent_at` means "may have been sent", and the send job's hard limit is 180 seconds, which gives our 3 minutes.
-- `suppressed` still covers all three reasons (F8).
-- With no mail server set, alerts stay `pending`. Our "aren't going out" notice will show, which is right.
+- With no mail server set, alerts stay `pending` and never expire. Our "aren't going out" notice will show, which is right.
+- The end-to-end stack has a `development` alert rule and a fake mail server, which 8b's phase 9a needs.
+
+**Mismatches with step 7.** Found in the recheck. The rest of this plan isn't changed for them yet; each needs your yes.
+
+| # | Step 7 says | This plan says | Proposed fix |
+|---|---|---|---|
+| M1 | A lost connection is recorded as `failed` with a `sent_at` straight away | 5.10 shows any such row as "Sending" for 3 minutes, even when the result is already known | "Sending, or may have been sent" for those 3 minutes |
+| M2 | A refused alert stays `pending` and is retried for up to 23 hours, while others may go out | 5.1 says "Alerts aren't going out" once any alert is 10 minutes old | "An alert has been waiting since 10:31", which is true in both cases |
+| M3 | An alert is also `suppressed` when its issue is **gone** | F8 and 5.10 leave that reason out | Add "or deleted" to the label |
+| M4 | `SCREENS_BASE_URL` may not have a user name, query or fragment. A path isn't mentioned | The screens are served from `/`, so a path would break every link and the sign-in callback | Refuse a path in the shared check. This changes step 7's check too |
 
 ## 11. Verification
 
