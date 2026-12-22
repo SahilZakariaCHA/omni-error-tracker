@@ -287,7 +287,9 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 
 **Phase 9b: in the end-to-end stack**
 - Add `jobs`, `cleanup` and `beat` to `e2e/compose.yaml`, on the tracker's network only.
+- The sample app uses `development` keys, and the default rules cover production only. So the end-to-end harness adds one more rule: new issues, `development`, all apps. It inserts it as the screens role after migrating. **It exists only in this stack, never in the default rules or a migration.** Step 7 reuses it.
 - Tests:
+  - before the harness adds its rule, the database holds exactly the three default rules, all for production;
   - an error raised in the sample app becomes an hourly count and a `pending` alert;
   - the broker works over TLS;
   - the scan covers the three new containers' logs and the broker's contents, and finds nothing;
