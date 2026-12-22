@@ -51,7 +51,7 @@ These are separate from the open team questions in section 4. Approving this pla
 | D4 | **Default rules and uniqueness** | Migration `alerts/0004`: two partial unique indexes (one rule per kind and environment for all apps, one per kind, app and environment), and three production rules for all apps: new issue; regression with a 24-hour cooldown; spike with 5×, at least 20 events and a 6-hour cooldown. `updated_by` is `system`. An app's own rule replaces the general one, even when disabled. |
 | D5 | **Which issues can alert** | Unresolved issues only, first seen or regressed in the last 72 hours. After an outage longer than that, older ones are skipped and stay visible on the screens. |
 | D6 | **What `window_start` means** | New issue: the issue's `first_seen`, so once ever. Regression: its `regressed_at`. Spike: the start of the current hour. The existing unique constraint then stops doubles. A regression inside its cooldown is stored as `suppressed`; a spike inside its cooldown isn't stored. **The cooldown runs from the `created_at` of the last alert of that kind for the issue that wasn't suppressed**, never from `window_start`. |
-| D7 | **Logging** | Celery's own logging setup is replaced. Each run writes one fixed line: job, status, duration and row counts. A failure adds the error class, SQLSTATE and constraint name, using the receiver's `describe`. A job that is killed can't write its line, so the worker's parent process writes it. Every other Celery line keeps only its level and error class. Two warnings have lines of their own: `cut_short` and late audit rows. Step 10's alarms read these lines. |
+| D7 | **Logging** | Celery's own logging setup is replaced. Each run writes one fixed line: job, status, duration and row counts. The audit export's line also carries the last checksum and ID (section 5). A failure adds the error class, SQLSTATE and constraint name, using the receiver's `describe`. A job that is killed can't write its line, so the worker's parent process writes it. Every other Celery line keeps only its level and error class. Two warnings have lines of their own: `cut_short` and late audit rows. Step 10's alarms read these lines. |
 | D8 | **Overlapping runs** | Each job takes a Postgres advisory lock (core Postgres, no grant needed). A second run logs `skipped` and stops. The spike check also needs the rollup's lock, and **waits up to 60 seconds** for it instead of skipping (section 5). Scheduled messages also expire after one interval, so a backlog never piles up. |
 | D9 | **Audit export timing** | Rows are exported once they are at least 1 hour old. IDs can commit out of order, and the worker's `SELECT`-only grant doesn't let it lock the table. Each run also looks for rows that turned up late, in every range ever recorded, **exports them in files of their own** and logs a warning with the number. New rows are exported first, so a late row never holds them up. |
 | D10 | **S3 now or in step 10** | Build the S3 writer now with `boto3`, tested against `moto` (a fake S3, development only). With no bucket set, the job logs `disabled` as a warning on each run. The bucket, its lock and its key policy are step 10. |
@@ -138,6 +138,8 @@ It stops after 30 minutes and logs `incomplete`; the next run carries on. If the
 3. Write to S3 with its SHA-256. The name holds the UTC time, the range and part of the checksum, so a second try at the same range never meets the first one's name. Overwriting is refused anyway.
 4. Insert the `audit_exports` row.
 
+**The run's log line carries the last checksum and ID**: the checksum of the newest recorded file, and the highest audit ID exported so far. It carries them even when there was nothing new to export, and leaves them out only when no file has ever been recorded. Step 10 copies them somewhere outside the bucket. Neither is report data.
+
 Gaps in IDs are normal, since a rolled-back insert uses one up.
 
 **Late rows.** A row is late if its transaction was open for over an hour and committed after higher IDs were exported. There are two cases:
@@ -162,14 +164,37 @@ Each file has its own transaction, so a failed repair can't undo or block a new 
 
 1. Follow the previous checksums back from the newest recorded file. Those files are the chain, and every link must hold.
 2. Any other file is an orphan. It passes, with a note, if its own checksum is right, its previous checksum is on the chain, and every row in it is also in a chain file with the same contents.
-3. Otherwise the check fails: a broken link, a missing file, or an orphan holding a row the chain doesn't have or has differently.
+3. Otherwise the check fails: a broken link, a missing file, or an orphan holding a row the chain doesn't have or has differently. The one exception is a recorded restore point, below.
 
 If the crash was on the newest file and no run has followed, its rows aren't in the chain yet. The check says "unrecorded, waiting for the next run" and fails until that run happens.
 
 `manage.py verify_audit_exports <folder>` runs this on downloaded files. It is the tool for the scheduled restore test.
 
 - **With the database**, as the readonly role, it checks both ways. Every row in a file must match the database. **Every audit row older than 2 days must be in a chain file**; newer ones are reported as waiting, because the export runs once a day. Every `audit_exports` row must have its file, with the right name and checksum.
-- **With `--without-database`**, for a restore years later, it starts from the files that nothing refers to. **It can't tell that the newest files are missing**, and says so. So it always prints the last checksum and last ID, with or without the database, and `--expect-checksum` takes one noted earlier: that file must be in the chain, or the check fails.
+- **With `--without-database`**, for a restore years later, it starts from the files that nothing refers to. **It can't tell that the newest files are missing**, and says so. So it always prints the last checksum and last ID, with or without the database, and `--expect-checksum` takes one noted earlier: that file must be in the chain, or be an old file accepted under a restore point, or the check fails.
+
+**Restoring a backup.** If the backup is older than the newest export, the restored database has lost the `audit_exports` rows of the newest files, and perhaps audit rows too. The files stay in S3, locked. The next export links to the newest file the *restored* database knows, so the chain forks there, and new audit rows would reuse the lost IDs. Two commands deal with this.
+
+`manage.py record_restore_point <folder> --expect-checksum <noted checksum>` takes the downloaded files. The admin runs it right after the restore, **before any service starts and before anything else writes an audit row**:
+
+1. It checks that the noted file is in the folder. Without the newest files, the next step would move the ID too little. The option may be left out only if the folder is empty.
+2. It moves the audit ID past the highest ID in any file.
+3. It writes one audit row, with the admin's own login as the actor: `action` is `restore.point last_id=<that highest ID>`, `object_type` is `audit_export`, and `object_id` is the checksum of the newest file the restored database knows, or `none`.
+
+It refuses if the database already holds a different row under an ID that is in a file: a service started too early, so the restore must be repeated. The row is an ordinary audit row, so it needs no new table, migration or grant for our roles. It is exported like any other, and is still there years later without the database. The admin inserts it by switching to the screens role, and needs the audit owner's rights to move the ID.
+
+`verify_audit_exports` then accepts an **old file**, one that is neither in the chain nor an orphan as above, only if all of this holds:
+
+- its own checksum is right;
+- its previous checksum is the one in the restore point, or that of another accepted old file. So every link back to the fork must hold;
+- none of its IDs is above the restore point's `last_id`;
+- every row in it that is also in the chain or the database is identical there. A reused ID therefore still fails.
+
+The output names each accepted file, and gives **the number of rows that now exist only in S3**. It also lists every restore point with its time and who recorded it, so one that nobody knows about stands out. **Without a recorded restore point, the check fails, as it did before.**
+
+With the database, the restore point is read from `audit_log`, so it counts at once. Without it, it must have been exported first. There are then several files that nothing refers to, so the check tries each as the end of the chain, and keeps the one from which every other file passes. If there is none, it fails.
+
+Rows between the fork and the restore time are in the old files and the database, but not in the new chain until the next export. So the check is run after that export.
 
 **Connection budget.** In an ECS rolling deploy, old and new tasks run together, so a service can briefly hold twice its connections. Beat holds none. The screens figure assumes they copy the receiver's 2 × 4 threads, which step 8 decides.
 
@@ -348,7 +373,8 @@ In phases 5 and 6, **every test that expects no alert also has a matching issue 
   - rows under 1 hour old are left for next time;
   - each file links to the previous checksum, and the first has none;
   - ID gaps are fine; an empty log makes no file;
-  - a failed write leaves no `audit_exports` row, and the next run exports the same rows.
+  - a failed write leaves no `audit_exports` row, and the next run exports the same rows;
+  - **the log line's checksum and ID are those of the newest recorded file and the highest exported ID**, also on a run with nothing new. With no file ever recorded, it has neither.
 - Commit: `feat: build chained audit export files`.
 
 The tests in 8b and 8c run as the worker role, in a scratch database with real commits, since audit rows can't be deleted afterwards. One connection holds its insert open while higher IDs are exported, then commits. **At the end of each, every audit row over 1 hour old must be in at least one file.**
@@ -396,6 +422,35 @@ The tests in 8b and 8c run as the worker role, in a scratch database with real c
   - no output of the command, in 8e or here, holds row contents.
 - Commit: `feat: recognise orphan files in the export chain`.
 
+The tests in 8g to 8i need a real restore. The scratch database is copied (`CREATE DATABASE ... TEMPLATE`), which stands in for the backup. More rows are added and exported in the original. The copy, whose IDs are back where they were, then plays the restored database, and all the files are kept.
+
+**Phase 8g: record a restore point**
+- Tests:
+  - **after a restore to before the newest export, the next audit row gets an ID above every ID in the files**, and so does the restore point's own row;
+  - the row holds the right checksum and ID and the admin's name, and fits its columns. With no export in the backup, it says `none`;
+  - it refuses, and writes no row, when the noted file isn't in the folder, and when an ID was already reused;
+  - none of the tracker's own logins can run it.
+- Commit: `feat: record a restore point in the audit log`.
+
+**Phase 8h: accept a recorded restore point**
+- Tests, with the database, after a restore to **before the newest two exports** and one new export:
+  - **without a restore point, the check fails, as before**;
+  - **with one, it passes, names both old files, and counts exactly the rows that exist only in S3**. Rows also in the backup aren't counted;
+  - a crash orphan made before the restore passes too;
+  - it fails when an old file has a changed row, a wrong checksum or a missing link, or an ID above the restore point's;
+  - it fails when a new row reused an old ID;
+  - `--expect-checksum` with a checksum noted before the restore passes, and fails if that file is gone;
+  - a restore to *after* the newest export passes, with no old files and a count of 0.
+- Commit: `feat: accept audit files from before a recorded restore`.
+
+**Phase 8i: restore points without the database**
+- Tests, with `--without-database`:
+  - 8h's good case passes with the same names and count, and fails without the restore point;
+  - it fails while the restore point isn't in any file yet, and passes after the next export;
+  - **two restores, the second to before the first**, pass with both restore points, with and without the database;
+  - no output of either command holds row contents, apart from a restore point's time and who recorded it.
+- Commit: `feat: verify a restored export chain without the database`.
+
 **Phase 9a1: live run from the schedule**
 - Real beat and worker processes, on the local Redis (database 14, checked as step 4 checks 15), with real logins. A test-only module takes the real schedule entries and changes nothing but their intervals, to a few seconds. So beat, the queues and the expiry are the real ones, and cleanup and the export run from the schedule too.
 - Tests:
@@ -432,7 +487,7 @@ The tests in 8b and 8c run as the worker role, in a scratch database with real c
 - Commit: `test: scan the job queues and logs for fake PHI`.
 
 **Phase 9c: docs**
-- A jobs section in `tracker/README.md` (running them, settings, late rows, orphans, the chain check), the section 7 changes, and notes from the build here.
+- A jobs section in `tracker/README.md` (running them, settings, late rows, orphans, the chain check, the two commands after a restore), the section 7 changes, and notes from the build here.
 - `e2e/README.md` is corrected. Step 5 wrote that nothing fills `alert_rules`, `alert_log`, `issue_hourly_counts`, `audit_log` or `audit_exports`. The first three now have rows, so the scan is evidence about them. The two audit tables are still empty. It also says that the scan now reads the job queues.
 - Commit: `docs: document the step 6 jobs`.
 
@@ -449,7 +504,7 @@ Listed here only. They are made in phase 9c, once you approve.
 | 3, connection budget | Replaced by the table in section 5: 73 steady and 140 with everything deploying, not about 40. `max_connections` of 200 and one service deployed at a time go to step 10 |
 | 4, schedules | The rollup catches up after an outage, up to 8 days (D3). The spike check waits for it (section 5). Exports wait 1 hour, and late rows get files of their own (D9) |
 | 4, spike rule | The baseline uses only days since the issue was first seen or last regressed; "days with no events count as 0" applies only after that. The 24-hour skip also follows a regression. The baseline is the higher of the two hours the window spans |
-| 2, audit log outside the database | How the chain check treats orphan and repair files, and that every row older than 2 days must be in a file |
+| 2, audit log outside the database | How the chain check treats orphan and repair files, and that every row older than 2 days must be in a file. How a restore is recorded, and which old files are then accepted |
 | 4, cooldown | It runs from the last unsuppressed alert's `created_at` (D6). Alerts look back 72 hours (D5). The global cap of 30 an hour belongs to sending, so it is in step 7 |
 | 2, `alert_rules` | One rule per scope, and three default rows (D4) |
 | 2, `issues` | `event_count` is a lifetime count (F6) |
@@ -463,6 +518,8 @@ Listed here only. They are made in phase 9c, once you approve.
 | A flood of alerts on first start | The 72-hour look-back, plus step 7's global cap |
 | A deploy runs out of database connections, so reports get 503 | The budget above, `max_connections` of 200 and one service at a time (step 10) |
 | A late audit row is missed | Every recorded range is counted again each day, however old. The restore test fails for any row older than 2 days that is in no file |
+| A restored backup breaks the audit chain for 6 years, because the files can't be deleted | The restore point (phases 8g to 8i). It must be recorded before any service starts, so it comes first in step 9's restore runbook |
+| Someone records a false restore point to hide lost rows | It is an audit row itself. The check lists every one, and names and counts what it accepted |
 | False spikes after an outage | No spike check without complete counts (phase 6c) |
 | A job is always `skipped`, because a lost worker's session still holds its lock | Keepalives end the session in about a minute. Step 10 alarms when a job has had no **successful** line for a set number of intervals |
 | One locked row stops cleanup, or keeps it looping | The batch is skipped by ID and counted |
