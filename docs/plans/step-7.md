@@ -14,7 +14,7 @@ When this step is done:
 - **no alert is ever emailed twice**, even after a crash, a lost connection, a database failure or two runs at once;
 - an alert that may not have arrived is visible, never silently lost;
 - an email holds only the app and a link, plus the error type if compliance approves it;
-- at most 30 emails an hour reach the inbox;
+- at most 30 emails an hour reach the inbox, and a burst of spikes can't use up a new issue's only alert;
 - no address, mail server text or stored value is logged.
 
 ## 2. What the code changes about the design
@@ -33,7 +33,7 @@ When this step is done:
 
 ## 3. Decisions I need from you
 
-**Approved**, with the error type off by default (D4).
+**Approved**, with the error type off by default (D4), and new issues first at the cap (D5, changed after the step 6 review).
 
 | # | Decision | Recommendation |
 |---|---|---|
@@ -41,7 +41,7 @@ When this step is done:
 | D2 | **How sending starts** | A scheduled job, `send_alerts`, every minute on the `jobs` queue, as `tracker_worker`. No message per alert, so nothing is lost if Redis is. |
 | D3 | **Retries** | Only when the email certainly didn't go out. If the mail server can't be reached, the alert stays `pending` and costs no attempt. If the server refuses it, up to 8 attempts, spread over 23 hours from when the alert was raised. After 24 hours a `pending` alert becomes `failed`, because old news isn't worth sending. |
 | D4 | **Content** | Subject: `Error alert: <app>`. Body: app and link only. **The error type is off by default until compliance approves it**, because a class name can hold a patient's name. If it is turned on, it goes in the body and never the subject, because mail systems log subjects and phones show them on lock screens. The app is its contract name, not the free-text display name. |
-| D5 | **Over the hourly cap** | As designed: the 31st alert in 60 minutes is stored as `suppressed` and never emailed. The log line counts them, so step 10 can raise an alarm. |
+| D5 | **Over the hourly cap** | At most 30 emails in 60 minutes. **New issues are always sent first.** Over the cap, a new-issue alert stays `pending` and waits for a free slot, up to D3's 24-hour limit, because it is the only one that issue ever gets. A regression or spike becomes `suppressed` and is never emailed. The log line counts both, so step 10 can raise an alarm. |
 | D6 | **Issue no longer unresolved** | If it was resolved or ignored before the email went, the alert becomes `suppressed`. |
 | D7 | **Mail service** | Plain SMTP through Django's own backend, so Amazon SES or an Omni relay both fit. No mail library or provider SDK. |
 | D8 | **New pin** | `aiosmtpd`, development only, as the tests' real SMTP server. Exact version checked when installing. |
@@ -61,15 +61,15 @@ None of these block building. The first two block turning email on in production
 
 ## 5. Design
 
-**Files.** `jobs/send_alerts.py` holds the job and its SQL, and `jobs/alert_email.py` builds the message and talks to the mail server. There is one new thin task in `jobs/tasks.py` and one entry in `jobs/schedule.py`. Settings join `config/settings/jobs.py`, with checks in `config/checks.py`.
+**Files.** `jobs/send_alerts.py` holds the job and its SQL, and `jobs/alert_email.py` builds the message and talks to the mail server. There is one new thin task in `jobs/tasks.py` and one entry in `jobs/schedule.py`. **The entry carries its own queue (`jobs`) and expiry (1 minute)**, like step 6's: beat doesn't load the tasks, so without them it would send to a queue that nothing reads. Settings join `config/settings/jobs.py`, with checks in `config/checks.py`.
 
 **One run**
 
 1. Take step 6's advisory lock. If it's held, log `skipped`.
 2. Mark `pending` alerts older than 24 hours as `failed`.
-3. Pick the oldest alert that is due. If there is none, stop without contacting the mail server.
+3. Pick the next alert that is due: **new issues first**, then regressions and spikes, oldest first within each. If there is none, stop without contacting the mail server.
 4. If its issue is gone or no longer unresolved, mark it `suppressed` and go to 3.
-5. If the cap is reached, mark every due alert `suppressed` and stop.
+5. If the cap is reached, mark every due regression and spike alert `suppressed`, leave the new-issue alerts `pending`, and stop.
 6. **Open** the mail connection. If that fails, stop. Nothing has changed.
 7. **Claim** the alert in its own committed transaction.
 8. **Send**, outside any transaction.
@@ -93,6 +93,8 @@ Only one run can move a row out of `pending`, and only `pending` rows are sent. 
 | Mail server unreachable, TLS or login failed (before the claim) | `pending` | empty | Yes, next run |
 | Server accepted it | `sent` | set | No |
 | Server refused it (a 4xx or 5xx answer), attempts left | `pending` | empty | Yes, when due |
+| New issue, over the hourly cap | `pending` | empty | Yes, when a slot is free |
+| Regression or spike, over the hourly cap | `suppressed` | empty | No. Certainly not sent |
 | Refused for the 8th time, or over 24 hours old | `failed` | empty | No. Certainly not sent |
 | Connection lost during the send, or an answer that isn't 4xx or 5xx | `failed` | set | No. **May have been sent** |
 | Worker killed after the claim | `failed` | set | No. May have been sent |
@@ -102,7 +104,7 @@ So `failed` with a `sent_at` means "may have been sent". Step 8 must label it th
 
 **When a refused alert is due again.** After `created_at` plus 5 minutes, 15 minutes, 1, 3, 6, 12 and 23 hours, for attempts 2 to 8. This needs no new column. 5xx answers are retried too: every alert has the same sender and recipient, so a 5xx is almost always a wrong setting that someone will fix, not a bad message.
 
-**The cap** counts rows whose `sent_at` is in the last 60 minutes. That includes "may have been sent", so it never undercounts. The query also narrows on `created_at`, which is indexed.
+**The cap** counts rows whose `sent_at` is in the last 60 minutes. That includes "may have been sent", so it never undercounts. The query also narrows on `created_at`, which is indexed. A waiting new-issue alert costs no attempt. More than 30 new issues an hour, kept up for a day, would still make some of them `failed` at 24 hours; they count as expired in the log line.
 
 **The email**
 
@@ -125,10 +127,12 @@ With `ALERT_EMAIL_SHOW_ERROR_TYPE=true`, a line such as `Error type: records.loo
 
 **Time limits.** 10 seconds for each SMTP exchange, a soft limit of 150 seconds and a hard limit of 180. A stuck mail server holds one of the `jobs` worker's two processes, so the other jobs keep running.
 
-**Logging.** One fixed line per run, as in step 6: job, status, duration, and counts of sent, refused, unknown, suppressed and expired. It also gives:
+**Logging.** One fixed line per run, as in step 6: job, status, duration, and counts of sent, refused, unknown, suppressed, waiting for the cap, and expired. It also gives:
 
-- `unknown_24h`: rows in the last 24 hours that may not have arrived. A killed worker can't log its own failure, so the next run does;
+- `unknown_24h`: rows in the last 24 hours that may not have arrived. It is how a lost email shows after the whole worker is killed;
 - the age of the oldest `pending` alert.
+
+If only the job's process is killed, or it passes its hard limit, step 6's handler in the worker's parent process writes the `failed` line for `send_alerts`, as for any other job.
 
 A mail failure adds only its class and code, such as `SMTPDataError code=554`.
 
@@ -149,8 +153,8 @@ All three skills are installed. `hipaa-compliance` is a short entry point that d
 | The payment example's `acks_late` plus an idempotency key | **Rejected.** It is safe only because the payment provider drops repeats by key. SMTP has no such key |
 | `delay_on_commit` and a transactional outbox | **Not needed.** Nothing is published per alert, and `alert_log` already is the outbox |
 | `django-celery-results`, `django-celery-beat`, result settings | **Rejected.** Step 6 has no result backend, and beat has no database access |
-| Log IDs and arguments, a `task_failure` hook to Sentry, Flower | **Rejected.** Fixed log lines only, and no Sentry |
-| Re-raise after recording a failure so Celery sees it | **Rejected.** There is no result backend, and Celery's own failure logging is dropped. Our log line is the record |
+| Log IDs and arguments, a `task_failure` hook to Sentry, Flower | **Rejected.** Fixed log lines only, and no Sentry. Step 6 does use the signal itself, to log a killed job |
+| Re-raise after recording a failure so Celery sees it | **Rejected.** There is no result backend, and Celery's own failure lines are kept without their text. Our log line is the record |
 
 **hipaa-compliance** (with healthcare-phi-compliance)
 
@@ -177,7 +181,7 @@ All three skills are installed. `hipaa-compliance` is a short entry point that d
 
 ## 7. Phases
 
-In each phase: write the tests and watch them fail; implement; run the tracker suite (coverage at least 80%), the root suite and `ruff`; then commit.
+In each phase: write the tests and watch them fail; implement; run the tracker suite (coverage at least 80%), the root suite and `ruff`; then commit. Every test that commits or runs live, and needs alert rules, uses step 6's rules fixture. Without it the rules may be gone, and a "no email" test would pass for the wrong reason.
 
 **Phase 0: the plan.** Recheck section 9 and note any differences here. Commit: `docs: recheck step 7 plan against step 6`.
 
@@ -218,26 +222,41 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
   - each retry time, just before and just after it; the 8th refusal; just under and over 24 hours.
 - Commit: `feat: send pending alerts at most once`.
 
-**Phase 4b: cap, changed issues and log line**
+**Phase 4b: the cap, new issues first**
 - Tests:
-  - the 30th email goes and the 31st is `suppressed`; one more goes once the oldest is over 60 minutes old;
-  - rows that may have been sent count towards the cap, and refused ones don't;
-  - a resolved, ignored or deleted issue gives no email;
-  - one issue can't flood the inbox: step 6's cooldown and this job together, with a controlled clock;
-  - with no host, the job logs `disabled` and no row changes;
-  - the log line matches exactly, including `unknown_24h`, with planted values absent.
-- Commit: `feat: cap alert email and report its results`.
+  - **a burst of 40 spikes, all older than one new issue: the new issue is the first email**, then 29 spikes, and 11 spikes are `suppressed`;
+  - the cap is already used up when a new issue arrives: it stays `pending` with no attempt used, a due regression and a due spike become `suppressed`, and **the new issue is emailed once the oldest email is over 60 minutes old**, ahead of a spike that came later;
+  - a new issue still waiting just under 24 hours is sent when a slot frees; just over, it is `failed` with no `sent_at`;
+  - for regressions and spikes alone, the 30th email goes and the 31st is `suppressed`;
+  - rows that may have been sent count towards the cap, and refused ones don't.
+- Commit: `feat: cap alert email and send new issues first`.
 
-**Phase 5: live run and crashes**
-- Tests, with real beat and worker processes, the local Redis (database 14, as in step 6) and a real SMTP server. No eager mode:
-  - a stored event becomes one email, within three minutes;
+**Phase 4c: changed issues and log line**
+- Tests:
+  - a resolved, ignored or deleted issue gives no email;
+  - one issue can't flood the inbox: step 6's cooldown and this job together, with a controlled clock (the owner sets `created_at` after each run, as in step 6);
+  - with no host, the job logs `disabled` and no row changes;
+  - the log line matches exactly, including `unknown_24h` and the alerts waiting for the cap, with planted values absent.
+- Commit: `feat: skip alerts for closed issues and report each run`.
+
+Phases 5a and 5b use real beat and worker processes, the local Redis (database 14, as in step 6) and a real SMTP server. No eager mode. Beat runs step 6's test schedule: the real entries with shorter intervals.
+
+**Phase 5a: live run**
+- Tests:
+  - **the `send_alerts` entry, sent through beat's own app, lands in the `jobs` queue with an expiry, and `celery` stays empty**;
+  - a stored event becomes one email, with no task sent by hand;
+  - the same scheduled message delivered twice sends one email;
+  - with the mail server stuck, the rollup still runs on time;
+  - worker logs hold only fixed lines, and broker messages hold no arguments.
+- Commit: `test: send alert email live from the schedule`.
+
+**Phase 5b: crashes**
+- Tests:
   - **kill the worker (SIGKILL) while the server holds its answer, then start it again: the server has exactly one message**, the row is `failed` with a `sent_at`, and the next run logs `unknown_24h=1`;
   - **kill it after the claim but before the message: no email, and none after a restart.** This is the miss D1 accepts;
   - kill it before the claim: the restarted worker sends one email;
-  - the same scheduled message delivered twice sends one email;
-  - SIGTERM during a send finishes that send and records it;
-  - with the mail server stuck, the rollup still runs on time;
-  - worker logs hold only fixed lines, and broker messages hold no arguments.
+  - **kill only the job's process during a send: exactly one `failed` line for `send_alerts`**, and no second email;
+  - SIGTERM during a send finishes that send and records it.
 - Commit: `test: prove alerts are sent at most once through real crashes`.
 
 **Phase 6: in the end-to-end stack**
@@ -262,9 +281,10 @@ Listed here only. Made in phase 7, once you approve.
 |---|---|
 | `system-design.md` 4, schedules | "Send email" becomes a job that runs every minute and reads `pending` rows. Nothing is queued per alert, and Celery doesn't retry (D2, D3) |
 | `system-design.md` 4, cooldown | The unique constraint stops two *rows* for one alert. The claim is what stops two *emails* for one row |
+| `system-design.md` 4, global cap | New issues go first and wait for a free slot, up to 24 hours. Only regressions and spikes are suppressed (D5) |
 | `system-design.md` 4, alert content | The subject holds the app only, unless compliance allows the kind. The body holds the app and link only, unless compliance allows the error type (D4) |
 | `system-design.md` 2, `alert_log` | What `failed` with and without a `sent_at` means |
-| Step 8 | Serve `/issues/<id>/`; label "may have been sent"; show suppressed alerts |
+| Step 8 | Serve `/issues/<id>/`; label "may have been sent"; show suppressed alerts, and that a new-issue alert may be waiting for the hourly limit |
 | Step 10 | Mail settings go to the `jobs` service only, and it alone may reach the mail server. ECS stop timeout of 120 seconds for it, so a deploy doesn't kill a send. Alarms on `unknown_24h`, suppressed alerts, a repeated mail failure and the oldest `pending` age |
 
 ## 9. Assumes from step 6
@@ -274,9 +294,10 @@ Step 6 is planned but not built. Recheck before building:
 - `jobs/` has the layout in step 6's D1, and `describe` and the role check are in `config/database.py`.
 - The advisory lock is held by the session, not a transaction, so it lasts while the job sends outside one.
 - Step 6 writes `pending` and `suppressed` rows only, and leaves `attempts` and `sent_at` alone.
-- A `failed` alert counts towards the cooldown and a `suppressed` one doesn't. So an alert held back by the cap doesn't silence the next one.
+- **The cooldown runs from the `created_at` of the last alert that wasn't suppressed**, not from its `window_start` or `sent_at`. A `failed` alert counts towards it and a `suppressed` one doesn't. So an alert held back by the cap doesn't silence the next one.
 - Step 6's phase 9b adds a `development` new-issue rule to the end-to-end stack only, and it is still there when phase 6 runs.
-- The live-run harness can start a worker, kill it and start it again.
+- The live-run harness can start a worker, kill it or only its job process, and start it again. It has the test schedule from phase 9a1.
+- The parent process writes a `failed` line for any killed job (step 6, phase 2c), and the rules fixture exists (phase 4b).
 
 ## 10. Risks
 
@@ -286,7 +307,7 @@ Step 6 is planned but not built. Recheck before building:
 | The mail service itself delivers one accepted email twice | Outside our control. The fixed `Message-ID` lets some mail systems drop it |
 | A patient's name inside a class name reaches the inbox | The error type is off by default. Turning it on brings back this known contract gap, so compliance must approve it first |
 | A wrong mail setting goes unnoticed | Alerts wait up to 24 hours, and every run logs the failure |
-| A flood hides an important new issue behind the cap | Suppressed alerts are counted in the log and shown on the screens |
+| A flood hides an important new issue behind the cap | New issues go first and wait for a slot, up to 24 hours. Suppressed and waiting alerts are counted in the log and shown on the screens |
 | Identical subjects are grouped into one conversation by mail programs | Accepted for now. Allowing the kind in the subject would help |
 | A bad deploy sends to the wrong inbox | One address, from settings, with nothing secret in the email and a link that needs sign-in |
 
