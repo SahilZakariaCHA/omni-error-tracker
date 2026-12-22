@@ -112,7 +112,7 @@ A person with two roles has both sets. Admins don't see the audit log unless the
 | Page | Empty | Error or partial |
 |---|---|---|
 | Issue list | "No issues match these filters", with a link to clear them. With no apps at all: "No app is set up yet" | Unknown filter value: the default is used, with a note. The bad value isn't repeated |
-| Issue | "No stored events. They were deleted after the retention period. The count still includes them" | Hourly counts behind: "Counts are complete up to 14:00 UTC". Issue gone: 404, "This issue isn't here. Old issues are deleted after the retention period" |
+| Issue | "No stored events. They were deleted after the retention period. The count still includes them" | Hourly counts behind: "Counts are behind. Some recent reports aren't in this chart yet" (section 5.10). Issue gone: 404, "This issue isn't here. Old issues are deleted after the retention period" |
 | Apps, App | "No apps yet"; "No keys yet, so this app can't report" | A counter above 0 says what to check |
 | New key, Revoke key | Not applicable | "A key was added since you opened this page"; "Already revoked by … at …" |
 | Alerts | "No alerts match" | Oldest waiting alert over 10 minutes old: "An alert has been waiting since 10:31" at the top. Others may still be going out |
@@ -369,12 +369,15 @@ With 2 receiver tasks it is 33 steady and 60 deploying, inside Postgres's defaul
 | Step 6, D4 | Rules per app and environment | Rule pages, with F7's warning. The new-issue rule shows no cooldown, since it alerts once ever |
 | Step 6 | Limit on open transactions | 5.9 |
 | Step 6 | Connection budget | 5.9 |
+| Step 6 | The rollup may be behind or stopped | The "Counts are behind" notice, below |
 | Step 7 | Serve `/issues/<id>/` | The alert link works through sign-in |
 | Step 7 | Failed and held alerts | The labels below |
 
+**"Counts are behind"** shows when, for any hour in the chart, this issue has more stored events over 10 minutes old than its hourly count includes. It compares events with counts, so it needs no migration or new grant. A quiet hour stores no count, so the newest hour stored can't tell a quiet issue from a stopped rollup. This can: if nothing is missing from this issue's chart, there is no notice, even with the rollup stopped.
+
 | `status` | `sent_at` | Shown as |
 |---|---|---|
-| `pending` | | Waiting to send |
+| `pending` | | Waiting to send. For a new issue, this may be the hourly limit |
 | `sent` | | Sent |
 | `failed` | empty | Not sent |
 | `failed` | set, under 3 minutes ago | Sending, or may have been sent |
@@ -407,9 +410,11 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 
 **Phase 1a: settings**
 - Tests: each bad or missing value is refused, naming the variable and never the value: a partial OIDC setup, an unknown role in the map, an empty map, limits out of range, plain HTTP off loopback, a path in `SCREENS_BASE_URL`, and every mix of loopback and not (5.2). The receiver, jobs and beat start without any of them.
+  - the screens refuse to start without `KEY_HASH_SECRET`, with the receiver's checks on it. Step 6's phase 1c takes it out of the shared settings, and the screens need it to make keys.
 - Commit: `feat: add settings for the screens`.
 
 **Phase 1b: entry point, headers and logging**
+- Add `--cov=screens` to `tracker/pytest.ini`, and check that `screens` is in the coverage report. Without it, the 80% gate doesn't measure the new code.
 - Tests:
   - `/healthz` answers without a database, a session or a known host name;
   - every kind of answer (200, 302, 403, 404, 405, 503, static) has exactly the expected headers;
@@ -491,7 +496,9 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 **Phase 6c: chart and the issue's alerts**
 - Tests:
   - bars match the counts, quiet hours show as 0, and the table has the same numbers;
-  - "Counts are complete up to" appears when the counts are behind;
+  - **"Counts are behind" appears when an event just over 10 minutes old isn't in its hour's count, and not at just under**;
+  - it also appears for a missing hour in the middle of the chart, and for an hour that was only half counted;
+  - it doesn't appear for a quiet issue, even when no count has been stored for days, or for another issue's missing events;
   - each alert label in 5.10, with the 3-minute boundary.
 - Commit: `feat: show an issue's hourly counts and alerts`.
 
@@ -577,7 +584,9 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 - Commit: `feat: revoke app keys safely`.
 
 **Phase 4: alert rules**
+- The migration's three default rules are there from the start, so a test for a second rule adds one for an app, and the "No rules" page is tested after deleting all three. Tests that commit use step 6's rules fixture.
 - Tests:
+  - the page lists the three default rules, changed by `system`;
   - every field at and past its limits;
   - each change stores its new numbers in the audit row (D7), and the row fits;
   - two people at once: the second sees both versions;
@@ -679,12 +688,15 @@ None of these is finished: step 5 has its plan and phase 1, and steps 6 and 7 ar
 **Step 6**
 - `config/database.py` has `describe`, the role check and the timeout. The TCP options are in a shared settings file.
 - The rule migration made rules unique per scope and added three defaults, with `updated_by` set to `system`.
-- The rollup runs every 5 minutes. "Counts are complete up to" depends on that.
+- The rollup runs every 5 minutes, so an event 10 minutes old should be counted. "Counts are behind" depends on that.
 - An app's own rule replaces the general one, even when disabled (F7).
+- `KEY_HASH_SECRET` is no longer in the shared settings (phase 1c). If that was dropped while building, the screens get it anyway.
+- A fixture puts the three default rules back for committing tests (phase 4b).
 - The audit export waits 1 hour, far beyond our 10-second limit.
 
 **Step 7**
 - `SCREENS_BASE_URL` exists, with its checks, which refuse a path. The screens use the same variable, and the link is `/issues/<id>/`.
+- Over the hourly cap, a new-issue alert stays `pending` for up to 24 hours. Regressions and spikes become `suppressed`. So "An alert has been waiting since" can also mean a busy hour.
 - `failed` with a `sent_at` means "may have been sent", and the send job's hard limit is 180 seconds, which gives our 3 minutes.
 - With no mail server set, alerts stay `pending` and never expire. Our "waiting since" notice will show, which is right.
 - The end-to-end stack has step 6's `development` alert rule and step 7's fake mail server, which 8b's phase 9a needs.
