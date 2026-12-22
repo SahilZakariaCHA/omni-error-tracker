@@ -19,6 +19,7 @@ Date: 2026-12-18. Three topics I'd like the team's advice on before steps 3 and 
 1. Which apps run on Railway and which on AWS? Does our Railway plan offer static outbound IPs or private networking?
 2. Is a public ingest endpoint acceptable, or must it be limited to known addresses (Railway's outbound IPs and our AWS NAT addresses)?
 3. Should the receiver be its own service, or live inside the Omni Sentry App?
+4. *(Added 2026-12-21, from the step 4 security review.)* Which per-IP limit or WAF rule goes in front of the receiver before any public endpoint? Each well-formed but unknown key costs a database lookup, and the per-key rate limit can't apply to a key that doesn't exist, so a flood of random keys competes with real reports for connections. A short cache of keys not found would help, but it would also delay a newly created key. My recommendation is a per-IP rate limit at the load balancer or WAF, plus a proxy that buffers requests and times out slow clients. gunicorn can't do either.
 
 ## 2. Database: where Postgres lives
 

@@ -1,0 +1,70 @@
+{
+  "machine": {
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "python": "3.12.16"
+  },
+  "server": {
+    "gunicorn": [
+      "--worker-class",
+      "gthread",
+      "--workers",
+      "4",
+      "--threads",
+      "4",
+      "--keep-alive",
+      "35"
+    ],
+    "tls": "self-signed, TLS from the system default",
+    "rate_limit": "lifted to measure the database",
+    "statement_timeout_ms": 3000
+  },
+  "steady": {
+    "sent": 3608,
+    "seconds": 30.1,
+    "per_second": 119.8,
+    "statuses": {
+      "202": 3608
+    },
+    "client_errors": {},
+    "latency_ms": {
+      "p50": 43.71,
+      "p95": 104.44,
+      "p99": 147.99,
+      "max": 277.69
+    },
+    "target_per_second": 120,
+    "apps": 12,
+    "stored_events": 3608,
+    "locks": {
+      "samples": 290,
+      "samples_with_waiters": 0,
+      "max_waiting_sessions": 0,
+      "longest_wait_ms": 0.0
+    }
+  },
+  "storm_on_one_issue": {
+    "sent": 1047,
+    "seconds": 10.12,
+    "per_second": 103.5,
+    "statuses": {
+      "202": 1047
+    },
+    "client_errors": {},
+    "latency_ms": {
+      "p50": 153.21,
+      "p95": 304.3,
+      "p99": 391.16,
+      "max": 547.68
+    },
+    "senders": 16,
+    "stored_events": 1047,
+    "issues": 1,
+    "issue_event_count": 1047,
+    "locks": {
+      "samples": 98,
+      "samples_with_waiters": 97,
+      "max_waiting_sessions": 12,
+      "longest_wait_ms": 357.5
+    }
+  }
+}

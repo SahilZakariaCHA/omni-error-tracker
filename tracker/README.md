@@ -1,6 +1,6 @@
 # Tracker (server side)
 
-The Django project for the error tracker. Step 3 builds the database schema only. The receiver comes in step 4, jobs in step 6, alerts in step 7 and screens in step 8. Plan and decisions: `docs/plans/step-3.md`. Design: `docs/design/system-design.md`, section 2.
+The Django project for the error tracker. Step 3 built the database schema and step 4 the receiver. Jobs come in step 6, alerts in step 7 and screens in step 8. Plans and decisions: `docs/plans/step-3.md` and `docs/plans/step-4.md`. Design: `docs/design/system-design.md`, sections 2 and 3.
 
 It targets **Postgres 18** and uses core Postgres only: no extensions, nothing tied to a host. A test checks the server's major version against `EXPECTED_PG_MAJOR`.
 
@@ -8,14 +8,15 @@ It targets **Postgres 18** and uses core Postgres only: no extensions, nothing t
 
 ```
 cp .env.example .env                       # fake local values; .env is git-ignored
-docker compose up -d --wait postgres       # Postgres 18.7 on 127.0.0.1:55432
+docker compose up -d --wait postgres redis # Postgres 18.7 on 127.0.0.1:55432, Redis 8.4.10 on 56379
 uv pip install --python .venv/bin/python -r requirements-dev.txt
-cd tracker && ../.venv/bin/pytest          # tracker tests (needs Postgres), coverage must stay >= 80%
+cd tracker && ../.venv/bin/pytest          # tracker tests (needs Postgres and Redis), coverage >= 80%
 cd .. && .venv/bin/pytest                  # contract and catcher tests (no database)
 ```
 
 - **Separate runs.** The tracker tests run separately from the root suite. The catcher's tests configure Django their own way, and one process can configure Django only once. The root `pytest.ini` turns the Django plugin off.
-- **No silent skips.** If Postgres isn't reachable, the tracker run stops at once and says how to start it. It never skips, so a pass always means the database was tested.
+- **No silent skips.** If Postgres or Redis isn't reachable, the tracker run stops at once and says how to start it. It never skips, so a pass always means both were tested.
+- **The load test** is deselected unless asked for: `../.venv/bin/pytest -m load --no-cov -s` (see `docs/decisions/receiver-load-test/`).
 - **Coverage.** Every tracker run measures coverage and fails below 80% (`tracker/pytest.ini`). Add `--no-cov` when running a single file.
 - **Local roles.** The first start runs `docker/postgres/init/01-roles.sql`. It creates the roles and a `tracker` database owned by the admin, as production will be. It runs only on an empty volume. After changing it, run `docker compose down -v` (this deletes local data) and start again.
 - **After every migrate, as the admin:**
@@ -47,6 +48,16 @@ Read from the environment by `config/settings/base.py`. A missing or unsafe valu
 | `TRACKER_ADMIN_USER`, `TRACKER_ADMIN_PASSWORD` | Read only by `secure_database` and the test harness, never by the running app |
 | `EXPECTED_PG_MAJOR` | Postgres major version every environment must run (default 18) |
 | `CONTRACT_V1_DIR` | The contract files, read in place (default `contract/v1`) |
+
+The receiver's entry point (`config/settings/receiver.py`) adds these:
+
+| Variable | Meaning |
+|---|---|
+| `RECEIVER_REDIS_URL` | The rate-limit store. Required. `rediss://` unless Redis is on loopback |
+| `RECEIVER_RATE_PER_SECOND`, `RECEIVER_RATE_BURST` | Per-key token bucket (proposal: 20 and 200) |
+| `RECEIVER_RATE_LIMIT_FAIL_OPEN` | `true` lets reports through while Redis is down; `false` answers 429 (proposal: true) |
+| `RECEIVER_KEY_CACHE_SECONDS` | How long a found key is cached per process, 0 to 60, and so how long a revoked key may keep working (proposal: 30) |
+| `RECEIVER_STATEMENT_TIMEOUT_MS` | Per receiver transaction, 100 to 9,000 (proposal: 3,000) |
 
 Secrets starting `test-only` or `local-only` are refused unless the database is on loopback, so the fake values can't reach a deployment.
 
@@ -100,13 +111,47 @@ Roles are created outside Django: locally by the init file, in production by an 
 
 Tests check all of this, including that the triggers stay enabled.
 
-## For step 4 (receiver)
+## The receiver (step 4)
 
-- **Key lookup (S7).** Reject a malformed key with `keys.is_well_formed` before any database work. Then look the key up by a single SQL equality on `key_hash`, with `revoked_at IS NULL`. If a later step compares hashes in Python, for example against a cache, use `hmac.compare_digest`. `hash_key` has one scheme today; add a switch on `hash_scheme` before rotating `KEY_HASH_SECRET`. Never log or show the full hash or the key.
-- **Write with raw SQL, not the ORM.** `Event.objects.create` and `Model.save()` are refused under the receiver's column grants. Django reads back `db_default` columns (`received_at`) the receiver may not read, and `save()` writes every column. Use parameterised raw SQL, or `update(...)` / `save(update_fields=...)` on granted columns only. A test pins this.
-- **Database errors in logs (S8).** A refused row's Postgres error can include the row's values ("Failing row contains (…)"), meaning frames, route, task or `key_hash`. Log only the exception class, the SQLSTATE and `error.diag.constraint_name`, never `str(error)`. Never return it in a response either. Step 4 needs a test that a refused report leaves no row values in the logs.
+`POST /api/errors/v1/events`, in the Django app `receiver/`. It has no models.
+
+- **Modules.**
+  - `contract.py`: strict JSON, schema, scrubbing and fingerprint, read from `contract/v1`;
+  - `keys_lookup.py`: the key cache and lookup;
+  - `ratelimit.py`: the Redis bucket;
+  - `store.py`: every SQL statement;
+  - `views.py`: the checks in the contract's order.
+- **Serving it.** On its own: `gunicorn config.wsgi_receiver:application` from `tracker/`, with `TRACKER_DB_USER` set to the receiver role. Inside another Django project: include `receiver.urls`.
+  - gunicorn reads `tracker/gunicorn.conf.py`. It sets threaded workers (`gthread`), because the default `sync` worker can't keep connections alive. It also sets request-line and header limits, worker timeouts and no access log.
+  - It keeps gunicorn's own start, stop and worker lines, and replaces every other line gunicorn writes with fixed text, since those can quote the request line, a header name or the client's address.
+  - Each thread holds its own database connection, so workers × threads counts in the connection budget.
+- **Database role.** The receiver refuses to work as any role but `TRACKER_ROLE_RECEIVER`. The role is read with the statement timeout in each transaction, at no extra round trip. Under another role it answers 503 and logs `WrongRole`.
+- **When the database stops answering.** A database whose packets stop arriving, through a dead route, a failover or a dropped connection, gives 503 within the catcher's 10 seconds, not after the operating system's minutes.
+  - A new connection gives up after 2 seconds (`connect_timeout`).
+  - An open, kept-alive connection whose path died is ended mid-request by a 5-second TCP user timeout. When idle, TCP keepalives start probing after 5 s, and Linux drops it about 6 s after its path died. That idle path is configured but not live-tested.
+  - A request on such a connection gets 503 after about 7 seconds: 5 for Django's health check, 2 to reconnect.
+  - A live test runs the receiver in its own network namespace and drops every packet while a connection is open (`tests/frozen_network.py`).
+- **Redis outages.** After a failure the rate limiter decides without Redis for 5 seconds, failing open or closed as set, so a stalled Redis doesn't slow every report.
+- **Host names** aren't checked: nothing reads `Host`, as there is no middleware and no absolute URL. The load balancer checks them (step 10).
+- **Keys (S7).** A missing or malformed key (`keys.is_well_formed`) gets 401 without the database. Otherwise the key is found by one SQL equality on its HMAC, with `revoked_at IS NULL` and the app active. Only found keys are cached, under their HMAC, and a cache hit is confirmed with `hmac.compare_digest`. A lookup the database can't answer gets 503, never 401. `hash_key` has one scheme today; add a switch on `hash_scheme` before rotating `KEY_HASH_SECRET`.
+- **A cached key while the database is down.** It still gets past the key check, so an invalid report gets 400 and the failed counter update is logged. A key that isn't cached gets 503, as the HTTP cases expect.
+- **The write.** Parameterised raw SQL as the receiver role, never the ORM's `create` or `save`, which the column grants refuse. One transaction locks the issue, then the app. A duplicate `event_id` rolls everything back and still answers 202. A resolved issue reopens and clears its resolved fields; an ignored one stays ignored. `last_seen` never moves back.
+- **Counted 400s.** `invalid_report` and `app_mismatch` add 1 to the counter of the **key's** app, in their own statement. If that fails, the failure is logged and the answer stays 400.
+- **Errors.** A database error, or any unexpected exception, gets 503 `unavailable`.
+- **Logging (S8).** One fixed line per request: status, code, key id, the key's app, latency, and a request ID the receiver makes (`X-Request-ID`). A database error is logged as the driver's class, its SQLSTATE and the constraint name, never its text ("Failing row contains …"). Django's request, security, server and SQL loggers are dropped, because they would show paths, `Host` values or parameters.
+- **Tests.**
+  - Every manifest payload, HTTP case, and fingerprint and truncation vector runs in process as `tracker_receiver`.
+  - They run again live, over sockets to gunicorn logged in as the receiver role, with a second server on a closed port for real database-down cases.
+  - The live tests also scan every table and the server log for private strings, and cover concurrency.
 
 ## Known limits
+
+- **gunicorn answers a non-numeric `Content-Length` itself.** Its own HTML 400 comes before the receiver runs, so the status matches the contract but the body isn't the contract's envelope. A load balancer may do the same. The catcher drops any 4xx other than 401 and 429, so it behaves the same either way. The live test checks the status only for that case.
+- **A hung Postgres server can still hold a thread.** If the Postgres process stops answering but its host still acknowledges packets, TCP sees nothing wrong. An open connection's health check then waits, and the statement timeout can't help, because the server enforces it. New connections still give up after 2 seconds. Monitoring in step 10 should catch a hung database.
+- **gunicorn's log keeps only an error's class.** Its log filter withholds every line but gunicorn's own lifecycle lines, so an unexpected error in gunicorn shows as `gunicorn error: details withheld (ImproperlyConfigured)`, with no traceback. That includes a worker that fails to start. The settings checks print their own safe message, which names the variable. A failure without one, such as a contract file that won't load, needs the receiver started by hand with the same environment to see it.
+- **gunicorn can't time out slow clients.** One that sends its headers or body slowly holds a thread until it finishes or disconnects. In production a proxy or load balancer must buffer requests and time out slow clients (step 10). gunicorn also answers an over-long request line (414) and too many or too-long headers (400) itself.
+- **Unknown keys each cost a database lookup.** The per-key rate limit can't apply to a key that doesn't exist, so a flood of random well-formed keys competes with real reports. A per-IP limit or WAF must be in front before any public endpoint (team question 1.4 in `docs/decisions/team-questions.md`).
+- **One issue is a serial point.** Reports for the same issue queue on its row lock (about 100 to 120 a second locally; see the load test). The per-key rate limit keeps one key well below that.
 
 - **Local role memberships.** The local migration role can become screens or worker, so it can add audit rows or exports with any actor, though never change or delete them. Those memberships exist only for tests and are marked never to be copied to production. More generally, any role allowed to add audit rows can set the session actor itself. The trigger stops code from writing the wrong actor by mistake, not a compromised screens service; Identity login and the screens role's credentials are the control there.
 - **Fixed local passwords (S12).** The local passwords in `docker/postgres/init/01-roles.sql` and `.env.example` are fixed and public in git. They're for a local, loopback-only database and must never be reused elsewhere. The settings refuse `local-only` and `test-only` secrets off loopback, but not database passwords, which belong to the deployment.
@@ -119,6 +164,11 @@ Tests check all of this, including that the triggers stay enabled.
 
 ## Notes for tests
 
+- **The frozen-network test** (`test_an_open_connection_whose_network_dies_gives_unavailable_in_time`) runs the receiver in its own network namespace. It needs unprivileged user namespaces (`unshare -rn`), `ip`, and `tc` with netem. This WSL machine has them. Docker's default seccomp profile and Ubuntu's AppArmor rule for user namespaces block them, which covers many CI runners and container builds.
+  - Without them the test fails, with the probe's own error. It skips, showing that reason, only when `TRACKER_REQUIRE_NETNS=0` is set: a deliberate choice for a CI job that can't run it.
+  - Its harness is tested in `tests/test_frozen_network_harness.py`.
+  - Its time limit leaves about 2 s of margin (7 s against 9 s). If it ever flakes on a busy machine, widen it to 9.5 s. Without the fix the request takes 20 s or more, so the test still means something.
+- **The gunicorn config tests** load `gunicorn.conf.py` as gunicorn does, so a misspelt setting fails them. They use gunicorn internals (`WSGIApplication`, `load_config_from_file`), and they skip module-level names by hand. A gunicorn upgrade, or a new lower-case helper in the config, may need the test updated. gunicorn is pinned in `tracker/requirements.txt`.
 - **Production layout.** The harness gives the test database to the admin and runs `secure_database` on it, as in production. At the end it hands the database back so Django can drop it.
 - **Acting as a role.** Privilege tests switch role with `SET LOCAL ROLE` inside the test's rolled-back transaction. The switch happens before anything that may fail, so a failed switch can't pass as a refusal. Assertions match `permission denied for table`. The local init file gives the owner `SET TRUE, INHERIT FALSE` membership in the five app roles (not the audit owner). Production doesn't need it.
 - **Audit rows in tests** are written the way the app will write them: as screens, with the actor set for the transaction (`helpers.an_audit_row`). The migration role can't read them, so read them back as `readonly`.

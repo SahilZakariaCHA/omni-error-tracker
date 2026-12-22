@@ -12,8 +12,11 @@ LOCAL_DEFAULTS = {
     # The local superuser, used only to run `secure_database` on the test database.
     "TRACKER_ADMIN_USER": "postgres",
     "TRACKER_ADMIN_PASSWORD": "local-only-superuser",
+    # Database 15 of the local Redis, so tests never touch a developer's own buckets.
+    "RECEIVER_REDIS_URL": "redis://127.0.0.1:56379/15",
 }
 for _name, _value in LOCAL_DEFAULTS.items():
     os.environ.setdefault(_name, _value)
 
-from .base import *
+# The tests run the receiver's settings, which include everything in base.
+from .receiver import *

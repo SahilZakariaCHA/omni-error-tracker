@@ -1,6 +1,6 @@
 """Test harness for the tracker.
 
-- Stops the run at once if the local Postgres isn't there, instead of skipping tests,
+- Stops the run at once if the local Postgres or Redis isn't there, instead of skipping tests,
   so "tests pass" always means the database was really tested.
 - Lays the test database out as production will be: owned by the admin, then secured by
   `secure_database` (audit tables owned by their NOLOGIN role, no PUBLIC access).
@@ -37,6 +37,9 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             "Start it with: docker compose up -d postgres",
             returncode=3,
         )
+    from tests.redis_check import check_redis
+
+    check_redis(settings.RECEIVER_REDIS_URL)
     from tests.db_admin import hand_back_leftover_database
 
     test_name = db.get("TEST", {}).get("NAME") or f"test_{db['NAME']}"

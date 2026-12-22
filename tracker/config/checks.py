@@ -43,3 +43,42 @@ def check_role_name(variable: str, name: str) -> str:
     if not ROLE_NAME.fullmatch(name):
         raise ImproperlyConfigured(f"{variable} must be a plain lowercase role name")
     return name
+
+
+REDIS_SCHEMES = frozenset({"redis", "rediss"})
+
+
+def check_redis_url(url: str) -> str:
+    """redis:// or rediss://, with plain redis:// only on loopback. Never shows the URL (it may hold a password)."""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        host = None
+        parts = None
+    if parts is None or parts.scheme not in REDIS_SCHEMES or not host:
+        raise ImproperlyConfigured("RECEIVER_REDIS_URL must be a redis:// or rediss:// URL with a host")
+    if parts.scheme == "redis" and not is_loopback(host):
+        raise ImproperlyConfigured("RECEIVER_REDIS_URL must use rediss:// when Redis isn't on loopback")
+    return url
+
+
+def check_number(variable: str, text: str, *, low: float, high: float, whole: bool = True) -> int | float:
+    """A number from low to high. Whole numbers only, unless whole is False."""
+    kind = "a whole number" if whole else "a number"
+    try:
+        value = int(text) if whole else float(text)
+    except ValueError:
+        value = None
+    if value is None or not low <= value <= high:
+        raise ImproperlyConfigured(f"{variable} must be {kind} from {low} to {high}")
+    return value
+
+
+def check_bool(variable: str, text: str) -> bool:
+    lowered = text.lower()
+    if lowered not in ("true", "false"):
+        raise ImproperlyConfigured(f"{variable} must be true or false")
+    return lowered == "true"
