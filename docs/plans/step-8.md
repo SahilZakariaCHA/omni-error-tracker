@@ -115,7 +115,7 @@ A person with two roles has both sets. Admins don't see the audit log unless the
 | Issue | "No stored events. They were deleted after the retention period. The count still includes them" | Hourly counts behind: "Counts are complete up to 14:00 UTC". Issue gone: 404, "This issue isn't here. Old issues are deleted after the retention period" |
 | Apps, App | "No apps yet"; "No keys yet, so this app can't report" | A counter above 0 says what to check |
 | New key, Revoke key | Not applicable | "A key was added since you opened this page"; "Already revoked by … at …" |
-| Alerts | "No alerts match" | Oldest waiting alert over 10 minutes old: "Alerts aren't going out" at the top |
+| Alerts | "No alerts match" | Oldest waiting alert over 10 minutes old: "An alert has been waiting since 10:31" at the top. Others may still be going out |
 | Alert rules | "No rules, so no alerts are raised" | Each bad field has its own message; what was typed is kept |
 | Audit log | "Nothing matches in this period" | Search too slow: "Choose a shorter period" |
 
@@ -377,9 +377,9 @@ With 2 receiver tasks it is 33 steady and 60 deploying, inside Postgres's defaul
 | `pending` | | Waiting to send |
 | `sent` | | Sent |
 | `failed` | empty | Not sent |
-| `failed` | set, under 3 minutes ago | Sending |
+| `failed` | set, under 3 minutes ago | Sending, or may have been sent |
 | `failed` | set | **May have been sent. Check the inbox** |
-| `suppressed` | | Held back: cooldown, hourly limit, or the issue was closed first |
+| `suppressed` | | Held back: cooldown, hourly limit, or the issue was closed or deleted first |
 
 There is no "send again" button: step 7 promises that no alert is sent twice. Turning a rule off doesn't stop alerts already waiting, and the page says so.
 
@@ -406,7 +406,7 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 **Phase 0: the plan.** Recheck section 10 and note any differences here. Commit: `docs: recheck step 8 plan against step 7`.
 
 **Phase 1a: settings**
-- Tests: each bad or missing value is refused, naming the variable and never the value: a partial OIDC setup, an unknown role in the map, an empty map, limits out of range, plain HTTP off loopback, and every mix of loopback and not (5.2). The receiver, jobs and beat start without any of them.
+- Tests: each bad or missing value is refused, naming the variable and never the value: a partial OIDC setup, an unknown role in the map, an empty map, limits out of range, plain HTTP off loopback, a path in `SCREENS_BASE_URL`, and every mix of loopback and not (5.2). The receiver, jobs and beat start without any of them.
 - Commit: `feat: add settings for the screens`.
 
 **Phase 1b: entry point, headers and logging**
@@ -589,7 +589,7 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 - Tests:
   - every label, filter and empty state;
   - an alert whose issue was deleted;
-  - the "aren't going out" notice at just under and over 10 minutes.
+  - the "waiting since" notice at just under and over 10 minutes, with the right time, also when a newer alert has been sent.
 - Commit: `feat: show sent, held and failed alerts`.
 
 **Phase 6: audit log viewer**
@@ -684,19 +684,12 @@ None of these is finished: step 5 has its plan and phase 1, and steps 6 and 7 ar
 - The audit export waits 1 hour, far beyond our 10-second limit.
 
 **Step 7**
-- `SCREENS_BASE_URL` exists, with its checks. The screens use the same variable, and the link is `/issues/<id>/`.
+- `SCREENS_BASE_URL` exists, with its checks, which refuse a path. The screens use the same variable, and the link is `/issues/<id>/`.
 - `failed` with a `sent_at` means "may have been sent", and the send job's hard limit is 180 seconds, which gives our 3 minutes.
-- With no mail server set, alerts stay `pending` and never expire. Our "aren't going out" notice will show, which is right.
-- The end-to-end stack has a `development` alert rule and a fake mail server, which 8b's phase 9a needs.
+- With no mail server set, alerts stay `pending` and never expire. Our "waiting since" notice will show, which is right.
+- The end-to-end stack has step 6's `development` alert rule and step 7's fake mail server, which 8b's phase 9a needs.
 
-**Mismatches with step 7.** Found in the recheck. The rest of this plan isn't changed for them yet; each needs your yes.
-
-| # | Step 7 says | This plan says | Proposed fix |
-|---|---|---|---|
-| M1 | A lost connection is recorded as `failed` with a `sent_at` straight away | 5.10 shows any such row as "Sending" for 3 minutes, even when the result is already known | "Sending, or may have been sent" for those 3 minutes |
-| M2 | A refused alert stays `pending` and is retried for up to 23 hours, while others may go out | 5.1 says "Alerts aren't going out" once any alert is 10 minutes old | "An alert has been waiting since 10:31", which is true in both cases |
-| M3 | An alert is also `suppressed` when its issue is **gone** | F8 and 5.10 leave that reason out | Add "or deleted" to the label |
-| M4 | `SCREENS_BASE_URL` may not have a user name, query or fragment. A path isn't mentioned | The screens are served from `/`, so a path would break every link and the sign-in callback | Refuse a path in the shared check. This changes step 7's check too |
+The recheck found four mismatches, now fixed: the two alert labels in 5.10, the waiting notice in 5.1, and a path in `SCREENS_BASE_URL`, which step 7's check now refuses.
 
 ## 11. Verification
 
