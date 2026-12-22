@@ -377,10 +377,10 @@ With 2 receiver tasks it is 33 steady and 60 deploying, inside Postgres's defaul
 
 | `status` | `sent_at` | Shown as |
 |---|---|---|
-| `pending` | | Waiting to send. For a new issue, this may be the hourly limit |
-| `sent` | | Sent |
+| `pending` | empty, or set: the last attempt | Waiting to send. The mail server may have refused it, and it will be tried again. For a new issue, it may also be the hourly limit |
+| `sent` | set | Sent: accepted by the mail server. That doesn't prove it reached the inbox |
 | `failed` | empty | Not sent |
-| `failed` | set, under 3 minutes ago | Sending, or may have been sent |
+| `failed` | set, under 6 minutes ago | Sending, or may have been sent |
 | `failed` | set | **May have been sent. Check the inbox** |
 | `suppressed` | | Held back: cooldown, hourly limit, or the issue was closed or deleted first |
 
@@ -499,7 +499,7 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
   - **"Counts are behind" appears when an event just over 10 minutes old isn't in its hour's count, and not at just under**;
   - it also appears for a missing hour in the middle of the chart, and for an hour that was only half counted;
   - it doesn't appear for a quiet issue, even when no count has been stored for days, or for another issue's missing events;
-  - each alert label in 5.10, with the 3-minute boundary.
+  - each alert label in 5.10, with the 6-minute boundary, and **a `pending` alert with a `sent_at` shows as "Waiting to send"**.
 - Commit: `feat: show an issue's hourly counts and alerts`.
 
 **Phase 7: hostile text**
@@ -677,7 +677,7 @@ Listed here only. Made in 8b's phase 9b, once you approve.
 
 ## 10. Assumes from steps 5, 6 and 7
 
-None of these is finished: step 5 has its plan and phase 1, and steps 6 and 7 are plans only. Section 10 was rechecked against the committed `step-7.md` (`cbf4dff`). Recheck all three before building.
+None of these is finished: step 5 has its plan and phase 1, and steps 6 and 7 are plans only. Section 10 was rechecked against the committed `step-7.md` (`9654dd4`). Recheck all three before building.
 
 **Step 5**
 - One image holds all of `tracker/`, and nothing from the repo root's `dev/`.
@@ -696,12 +696,14 @@ None of these is finished: step 5 has its plan and phase 1, and steps 6 and 7 ar
 
 **Step 7**
 - `SCREENS_BASE_URL` exists, with its checks, which refuse a path. The screens use the same variable, and the link is `/issues/<id>/`.
-- Over the hourly cap, a new-issue alert stays `pending` for up to 24 hours. Regressions and spikes become `suppressed`. So "An alert has been waiting since" can also mean a busy hour.
-- `failed` with a `sent_at` means "may have been sent", and the send job's hard limit is 180 seconds, which gives our 3 minutes.
+- Over the hourly cap, a new-issue alert stays `pending` for up to 24 hours. Regressions and spikes become `suppressed`. A refused alert also stays `pending` until its next try. So "An alert has been waiting since" can also mean a busy hour or a refusal.
+- `failed` with a `sent_at` means "may have been sent", and the send job's hard limit is 330 seconds, which gives our 6 minutes.
+- A `pending` alert may have a `sent_at`: the time of its last attempt.
+- `sent` means that the mail server accepted the email, not that it arrived.
 - With no mail server set, alerts stay `pending` and never expire. Our "waiting since" notice will show, which is right.
 - The end-to-end stack has step 6's `development` alert rule and step 7's fake mail server, which 8b's phase 9a needs.
 
-The recheck found four mismatches, now fixed: the two alert labels in 5.10, the waiting notice in 5.1, and a path in `SCREENS_BASE_URL`, which step 7's check now refuses.
+The recheck found four mismatches, now fixed: the two alert labels in 5.10, the waiting notice in 5.1, and a path in `SCREENS_BASE_URL`, which step 7's check now refuses. The step 7 review then changed the labels for waiting and sent alerts, and the "Sending" time from 3 to 6 minutes.
 
 ## 11. Verification
 
