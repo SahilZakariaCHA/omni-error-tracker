@@ -13,7 +13,7 @@ When this step is done:
 - a `pending` alert is emailed within about a minute;
 - **no alert is ever emailed twice**, even after a crash, a lost connection, a database failure or two runs at once;
 - an alert that may not have arrived is visible, never silently lost;
-- an email holds only the app, the error type and a link;
+- an email holds only the app and a link, plus the error type if compliance approves it;
 - at most 30 emails an hour reach the inbox;
 - no address, mail server text or stored value is logged.
 
@@ -29,18 +29,18 @@ When this step is done:
 | F6 | `smtplib` errors contain the server's reply and the email addresses. | Logs hold the error's class and numeric code only. |
 | F7 | `CLAUDE.md` allows only app, error type and a link. The system design also wants the alert kind in the subject, if compliance agrees. | `CLAUDE.md` wins: the kind is off by default (D4). |
 | F8 | By default Django builds `Message-ID` from the machine's host name. | We set our own, so no internal name leaves. |
-| F9 | Step 5's sample app must use `development` keys, and step 6's default rules cover production only. | **Step 6's phase 9b test ("an error in the sample app becomes a `pending` alert") can't pass without a `development` rule.** The end-to-end stack must add one. This also affects step 6. |
+| F9 | Step 5's sample app must use `development` keys, and step 6's default rules cover production only. | **Step 6's phase 9b test ("an error in the sample app becomes a `pending` alert") can't pass without a `development` rule.** Step 6's phase 9b now adds one, in the end-to-end stack only. Phase 6 here reuses it. |
 
 ## 3. Decisions I need from you
 
-Approving this plan accepts the recommendations.
+**Approved**, with the error type off by default (D4).
 
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | **Possible double or possible miss** | **Never send twice.** If we can't tell whether an email went out, we don't resend. The cost: a crash or dropped connection at the wrong moment can lose one email. For a new issue that is its only one. The row shows as `failed`, the log counts it, and the issue is still on the screens. |
 | D2 | **How sending starts** | A scheduled job, `send_alerts`, every minute on the `jobs` queue, as `tracker_worker`. No message per alert, so nothing is lost if Redis is. |
 | D3 | **Retries** | Only when the email certainly didn't go out. If the mail server can't be reached, the alert stays `pending` and costs no attempt. If the server refuses it, up to 8 attempts, spread over 23 hours from when the alert was raised. After 24 hours a `pending` alert becomes `failed`, because old news isn't worth sending. |
-| D4 | **Content** | Subject: `Error alert: <app>`. Body: app, error type, link. The error type stays out of the subject, because mail systems log subjects and phones show them on lock screens. The app is its contract name, not the free-text display name. |
+| D4 | **Content** | Subject: `Error alert: <app>`. Body: app and link only. **The error type is off by default until compliance approves it**, because a class name can hold a patient's name. If it is turned on, it goes in the body and never the subject, because mail systems log subjects and phones show them on lock screens. The app is its contract name, not the free-text display name. |
 | D5 | **Over the hourly cap** | As designed: the 31st alert in 60 minutes is stored as `suppressed` and never emailed. The log line counts them, so step 10 can raise an alarm. |
 | D6 | **Issue no longer unresolved** | If it was resolved or ignored before the email went, the alert becomes `suppressed`. |
 | D7 | **Mail service** | Plain SMTP through Django's own backend, so Amazon SES or an Omni relay both fit. No mail library or provider SDK. |
@@ -48,16 +48,16 @@ Approving this plan accepts the recommendations.
 
 ## 4. Open team questions, and how the code stays neutral
 
-None of these block building. The first three block turning email on in production.
+None of these block building. The first two block turning email on in production.
 
 | Team question | How step 7 handles it |
 |---|---|
 | Mail service, and whether the BAA covers it | SMTP settings. With no `ALERT_EMAIL_HOST`, the job logs `disabled` and changes nothing |
 | Inbox address | `ALERT_EMAIL_TO`: exactly one address |
-| Drop `error_type`? | `ALERT_EMAIL_SHOW_ERROR_TYPE`, default true. When false, the email holds the app and link only. The build plan would then add the environment, which `CLAUDE.md` doesn't allow today, so that needs your change there first |
+| Show `error_type`? | `ALERT_EMAIL_SHOW_ERROR_TYPE`, **default false until compliance approves it**. The email then holds the app and link only. When true, the body also holds the error type. The build plan would add the environment, which `CLAUDE.md` doesn't allow today, so that needs your change there first |
 | Alert kind in the subject | `ALERT_EMAIL_SHOW_KIND`, default false until compliance agrees |
 | Hourly cap | `ALERT_EMAIL_HOURLY_CAP`, default 30, from 1 to 500 |
-| Address of the screens | `SCREENS_BASE_URL`. HTTPS unless on loopback, with no user name, query or fragment |
+| Address of the screens | `SCREENS_BASE_URL`. HTTPS unless on loopback, with no user name, path, query or fragment. A single `/` at the end is accepted and dropped. The screens are served from `/`, so a path would break every link |
 
 ## 5. Design
 
@@ -110,9 +110,10 @@ So `failed` with a `sent_at` means "may have been sent". Step 8 must label it th
 Subject: Error alert: sample-app
 
 App: sample-app
-Error type: records.lookup.RecordNotFound
 https://tracker.example.test/issues/123/
 ```
+
+With `ALERT_EMAIL_SHOW_ERROR_TYPE=true`, a line such as `Error type: records.lookup.RecordNotFound` comes after the app.
 
 - Plain text only: no HTML, images or tracking.
 - The link holds only the issue's ID, and the page needs sign-in. Step 8 must serve `/issues/<id>/`.
@@ -156,7 +157,7 @@ All three skills are installed. `hipaa-compliance` is a short entry point that d
 | Advice | Verdict |
 |---|---|
 | Vendors are blocked until their BAA status is clear | **Used.** Email is off until a mail server is set, and that waits for IT and compliance |
-| Minimum necessary | **Used.** Three facts in the body, only the app in the subject |
+| Minimum necessary | **Used.** Two facts in the body by default, only the app in the subject |
 | No PHI in logs, URLs or error text; opaque IDs in links | **Used** |
 | Random UUIDs rather than plain IDs in URLs | **Rejected.** The issue ID isn't about a patient, and sign-in protects the page, not a secret link |
 | Audit every read and write | **Not here.** No person views anything in this step. `alert_log` records what was sent, and step 8 audits the page the link opens |
@@ -183,16 +184,18 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 **Phase 1: settings**
 - Tests:
   - no host means disabled, and the `cleanup` settings and beat still load;
-  - each bad value is refused, naming the variable and never the value: a partial setup, two recipients, a line break in an address, no TLS off loopback, a plain HTTP base URL off loopback, a cap of 0.
+  - with `ALERT_EMAIL_SHOW_ERROR_TYPE` unset, the error type is off; anything but `true` or `false` is refused;
+  - each bad value is refused, naming the variable and never the value: a partial setup, two recipients, a line break in an address, no TLS off loopback, a plain HTTP base URL off loopback, a base URL with a path (`https://host/tracker`), a cap of 0. A base URL ending in a single `/` gives the same link as one without.
 - Commit: `feat: add settings for alert email`.
 
 **Phase 2: the message**
 - Tests, with Django's test email backend:
-  - subject, body and headers match exactly, for each of the two switches;
+  - subject, body and headers match exactly, for both values of each of the two switches;
+  - **by default the error type appears nowhere, headers included; when on, it appears once, in the body only;**
   - the kind, environment, route, task, frames, counts and display name never appear, checked with an issue where each has a planted value;
   - the link holds only the base URL and the issue ID;
   - `Message-ID` is the same on a second attempt and holds no host name;
-  - every `fake_phi/receiver` fixture that is stored gives a clean email. The known gap (a name inside a class name) is its own test: it appears with the error type shown and doesn't with it hidden.
+  - every `fake_phi/receiver` fixture that is stored gives a clean email, for both values of the error type switch. The known gap (a name inside a class name) is its own test: it doesn't appear by default, and does with the error type on.
 - Commit: `feat: build the alert email`.
 
 **Phase 3: talking to the mail server**
@@ -238,9 +241,9 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 - Commit: `test: prove alerts are sent at most once through real crashes`.
 
 **Phase 6: in the end-to-end stack**
-- Add a fake mail server with TLS to `e2e/compose.yaml`, on a network the sample app can't reach, and a `development` alert rule (F9).
+- Add a fake mail server with TLS to `e2e/compose.yaml`, on a network the sample app can't reach. The `development` alert rule is the one step 6's phase 9b adds (F9).
 - Tests:
-  - an error in the sample app becomes one email with the right app, error type and link;
+  - an error in the sample app becomes one email with the right app and link, and no error type;
   - the scan covers every received email, headers included, and the new container's log, and finds nothing;
   - a value planted in an email is found.
 - Commit: `test: check alert email in the end-to-end stack`.
@@ -259,7 +262,7 @@ Listed here only. Made in phase 7, once you approve.
 |---|---|
 | `system-design.md` 4, schedules | "Send email" becomes a job that runs every minute and reads `pending` rows. Nothing is queued per alert, and Celery doesn't retry (D2, D3) |
 | `system-design.md` 4, cooldown | The unique constraint stops two *rows* for one alert. The claim is what stops two *emails* for one row |
-| `system-design.md` 4, alert content | The subject holds the app only, unless compliance allows the kind (D4) |
+| `system-design.md` 4, alert content | The subject holds the app only, unless compliance allows the kind. The body holds the app and link only, unless compliance allows the error type (D4) |
 | `system-design.md` 2, `alert_log` | What `failed` with and without a `sent_at` means |
 | Step 8 | Serve `/issues/<id>/`; label "may have been sent"; show suppressed alerts |
 | Step 10 | Mail settings go to the `jobs` service only, and it alone may reach the mail server. ECS stop timeout of 120 seconds for it, so a deploy doesn't kill a send. Alarms on `unknown_24h`, suppressed alerts, a repeated mail failure and the oldest `pending` age |
@@ -272,7 +275,7 @@ Step 6 is planned but not built. Recheck before building:
 - The advisory lock is held by the session, not a transaction, so it lasts while the job sends outside one.
 - Step 6 writes `pending` and `suppressed` rows only, and leaves `attempts` and `sent_at` alone.
 - A `failed` alert counts towards the cooldown and a `suppressed` one doesn't. So an alert held back by the cap doesn't silence the next one.
-- How step 6 solved F9 in its own end-to-end test.
+- Step 6's phase 9b adds a `development` new-issue rule to the end-to-end stack only, and it is still there when phase 6 runs.
 - The live-run harness can start a worker, kill it and start it again.
 
 ## 10. Risks
@@ -281,7 +284,7 @@ Step 6 is planned but not built. Recheck before building:
 |---|---|
 | An email is lost in a crash and nobody notices | `unknown_24h` in every log line, an alarm in step 10, and the issue stays on the screens |
 | The mail service itself delivers one accepted email twice | Outside our control. The fixed `Message-ID` lets some mail systems drop it |
-| A patient's name inside a class name reaches the inbox | Known contract gap. `ALERT_EMAIL_SHOW_ERROR_TYPE=false` removes it. Compliance decides before production |
+| A patient's name inside a class name reaches the inbox | The error type is off by default. Turning it on brings back this known contract gap, so compliance must approve it first |
 | A wrong mail setting goes unnoticed | Alerts wait up to 24 hours, and every run logs the failure |
 | A flood hides an important new issue behind the cap | Suppressed alerts are counted in the log and shown on the screens |
 | Identical subjects are grouped into one conversation by mail programs | Accepted for now. Allowing the kind in the subject would help |
