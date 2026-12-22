@@ -28,7 +28,7 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H2 | The fake-PHI scan covers every table, container log and Redis. Steps 6 to 8 extend it to the jobs, emails, sessions and pages. Step 9 runs all of it at once | Step 5, phase 5; step 6, 9b; step 7, phase 6; step 8, 8b 9a |
 | H3 | Retention periods to confirm: events 90 days, hourly counts and alert log 13 months | Step 6, section 4 |
 | H4 | Object Lock for 6 years needs approval. It can't be undone | Step 6, section 4 and risks |
-| H5 | `verify_audit_exports` is the tool for the audit restore test | Step 6, section 5 |
+| H5 | `verify_audit_exports` is the tool for the audit restore test. Without the database it can't tell that the newest files are missing, unless it is given the last checksum. **Keep that checksum somewhere other than the export bucket** | Step 6, section 5 |
 | H6 | The error type stays out of emails until compliance approves it | Step 7, D4 |
 | H7 | The alert kind stays out of the subject until compliance agrees | Step 7, section 4 |
 | H8 | A written process for removing a report that holds a patient's name. No delete button | Step 8, F9 and section 8 |
@@ -48,10 +48,10 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H17 | Plain HTTP is for development only. Staging and production refuse anything but HTTPS | Step 5, C6 |
 | H18 | The 100 ms Redis timeout may be short for a first TLS handshake. Recheck on the real network | Step 5, risks |
 | H19 | The audit export bucket, its lock and its key policy | Step 6, D10 |
-| H20 | Two worker services (`jobs`, `cleanup`), each with its own database login | Step 6, D2 |
+| H20 | Two worker services (`jobs`, `cleanup`), each with its own database login. Neither gets `KEY_HASH_SECRET`: only the receiver and the screens do | Step 6, D2 and phase 1c |
 | H21 | Beat: exactly 1 task, stopped before its replacement starts, with the broker address and no database password | Step 6, D2 |
 | H22 | `max_connections` of 200, one service deployed at a time, an alarm at 80%. If it can't be raised: at most 3 receiver tasks, or PgBouncer after checking it against the jobs' locks | Step 6, section 5 |
-| H23 | Alarms on job lines: `failed`, `disabled`, `incomplete`, late audit rows, and **no line at all** | Step 6, D7, D9 and risks |
+| H23 | Alarms on job lines: `failed`, `disabled`, `incomplete`, `cut_short` (a catch-up that left events uncounted), late audit rows, and **no successful line for a set number of the job's intervals**. That last one also covers a job that is always `skipped`, and no line at all | Step 6, D3, D7, D9 and risks |
 | H24 | The first cleanup in each environment starts with `--dry-run` | Step 6, D12 |
 | H25 | Backups, because cleanup can't be undone | Step 6, risks |
 | H26 | Mail settings go to `jobs` only, and only `jobs` may reach the mail server | Step 7, section 8 |
@@ -166,13 +166,13 @@ A written process, run by an admin and recorded, with no delete button. For comp
 2. `remove_report` and its tests, if you agree.
 3. The full fake-PHI run: catcher, database, Redis, screens, emails and every log, with planted values found in each place.
 4. Security review of the whole code base: secrets in the repo and its history, dependency vulnerabilities, grants, headers.
-5. Documents: the removal process, a restore runbook, secret storage and rotation (E7), and who has access to what.
+5. Documents: the removal process, a restore runbook (including where the last export checksum is kept, H5), secret storage and rotation (E7), and who has access to what.
 6. The approval meeting: A1 to A15.
 
 **9b, on staging, with fake data**
 
 7. Evidence: TLS on every hop, encryption at rest, network rules tested from both sides, log samples from CloudWatch and the load balancer.
-8. Two rehearsals: restore the database from backup and check the audit exports, then remove a planted report.
+8. Two rehearsals: restore the database from backup and check the audit exports against the checksum kept elsewhere (H5), then remove a planted report.
 9. Fix the gaps, then get the signature (A17).
 
 ### Done when
@@ -207,7 +207,7 @@ All of it, for the first app and its first environment. **Items 1 to 15 are chec
 **Recoverable and watched**
 
 11. A backup has been restored, and the time it took is written down.
-12. The audit export has run, and `verify_audit_exports` passes on the result.
+12. The audit export has run, `verify_audit_exports` passes on the result, and its last checksum is noted outside the bucket (H5).
 13. Every alarm in H22, H23, H28 and E6 has been set off once on purpose, and reached a person.
 14. The cleanup dry run has been read (H24).
 
@@ -253,7 +253,7 @@ Email isn't on the list. Without a mail server, alerts wait in the database and 
 1. A full plan, once the blocking questions are answered.
 2. `/healthz` on the receiver (N1), and production images pinned by digest (E5).
 3. CI: the suites, an image build and a vulnerability scan. The frozen-network test may need its opt-out there.
-4. Terraform: network and keys, then the database and Redis, then the bucket.
+4. Terraform: network and keys, then the database and Redis, then the bucket. The rate limiter and the job queue need separate Redis database numbers. If ElastiCache is chosen, check first that the chosen setup allows a second one, or plan a second Redis.
 5. The roles runbook, the first migration, `secure_database`.
 6. Terraform: services, load balancers, proxy, limits (H15, H20, H21, H26, H27, H29, H32).
 7. Logs, alarms and their tests.
@@ -423,7 +423,7 @@ For you, when you review it. They aren't in the tables below, which cover steps 
 | 5 | D8 | Runs on request; fails if Docker is missing | Accepted |
 | 6 | D1 | A `tracker/jobs/` app | Accepted |
 | 6 | D2 | Two workers, one per database role; beat on its own | Accepted |
-| 6 | D3 | The rollup catches up after an outage, up to 7 days | Accepted |
+| 6 | D3 | The rollup catches up after an outage, up to 8 days | Accepted, then 7 days became 8 in your step 6 review |
 | 6 | D4 | Three default rules, production only; one rule per scope | Accepted, plus your end-to-end `development` rule |
 | 6 | D5 | Alerts look back 72 hours | Accepted |
 | 6 | D6 | What `window_start` means for each kind | Accepted |
@@ -437,7 +437,7 @@ For you, when you review it. They aren't in the tables below, which cover steps 
 | 7 | D2 | A job each minute, no message per alert | Accepted |
 | 7 | D3 | Retry only when the email certainly didn't go out | Accepted |
 | 7 | D4 | Email content | Accepted **with your change**: error type off by default |
-| 7 | D5 | Over 30 an hour: stored, not sent | Accepted |
+| 7 | D5 | Over 30 an hour: new issues wait for a free slot, up to 24 hours; regressions and spikes are stored, not sent | Accepted **with your change** |
 | 7 | D6 | No email for an issue already closed | Accepted |
 | 7 | D7 | Plain SMTP | Accepted |
 | 7 | D8 | `aiosmtpd`, for tests only | Accepted |
@@ -498,7 +498,7 @@ Your six review changes to step 8, and fixes M1 to M4, are in the plan. If a pha
 | I7 | KMS keys: who manages them? Who issues certificates for Postgres and between services? | One key of our own; IT's internal CA if there is one | Items 5 and 6 | Second |
 | I8 | What exists for backups: vaults, locked storage, restore drills? | Reuse it, with a restore test each quarter | Item 11 | Second |
 | I9 | Which mail service? | Whatever IT already runs under the BAA | Turning email on | Second |
-| I10 | Redis: ElastiCache or a container? | ElastiCache | 10a data | Second |
+| I10 | Redis: ElastiCache or a container? If ElastiCache, does the setup we'd use allow a second database number? | ElastiCache, with a second small one if it doesn't | 10a data | Second |
 | I11 | Screens: internal network only, or public behind Identity? | Internal, if staff have a VPN | 10a network | Second |
 | I12 | Which CI and container registry may we use? | Whatever the other repos use | 10a phase 3 | Second |
 | I13 | Does Identity enforce MFA, and can it ask for a password again? | Yes to both | A10 | Second |
