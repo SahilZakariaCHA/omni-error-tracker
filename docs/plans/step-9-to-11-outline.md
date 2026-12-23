@@ -38,7 +38,7 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H11 | Someone who loses access at Identity keeps it here for up to 8 hours | Step 8, section 4 |
 | H12 | Which Identity tier gets which role | Step 8, D6 and risks |
 | H13 | Client IP in the audit log: empty until decided | Step 8, section 4 |
-| H14 | What the audit log doesn't record: sessions nobody came back to, plain visits without a session, unknown addresses, and the "seconds left" address that the session warning asks | Step 8, 5.4 |
+| H14 | What the audit log doesn't record: sessions nobody came back to (deleted at the next sign-in), plain visits without a session, starting a sign-in, "stay signed in", the "seconds left" address that the session warning asks, unknown addresses, wrong methods (405), `/healthz` and static files | Step 8, 5.4 |
 
 ### To step 10
 
@@ -301,9 +301,9 @@ Staging's keys go only to the sample app, so no real app can report there.
 1. A full plan, once the blocking questions are answered. Check the two pilots' Python and Django versions and worker type now: gevent, eventlet and uWSGI are untested (E9).
 2. `/healthz` on the receiver (N1), production images pinned by digest (E5), and a tagged catcher release for the pilots (T15). If compliance wants client IPs stored (A12, H33) and step 8 is already built, a small screens change stores them, with a test that a forged header is ignored.
 3. CI: the suites, an image build and a vulnerability scan. The frozen-network test may need its opt-out there.
-4. Terraform: network and keys (a separate one for the exports), then the database and Redis, then the bucket, then the cluster, secrets and one-off tasks. The rate limiter and the job queue need separate Redis database numbers. If ElastiCache is chosen, check first that the chosen setup allows a second one, or plan a second Redis.
+4. Terraform: network and keys (a separate one for the exports), then the database (with `max_connections` of 200, H22) and Redis, then the bucket, then the cluster, secrets and one-off tasks. The rate limiter and the job queue need separate Redis database numbers. If ElastiCache is chosen, check first that the chosen setup allows a second one, or plan a second Redis.
 5. The roles runbook, the first migration, `secure_database`, using the one-off tasks from phase 4.
-6. Terraform: services, load balancers, proxy, limits (H15, H20, H21, H26, H27, H29, H31, H32), and where TLS ends for the screens (H41).
+6. Terraform: services, load balancers, proxy, limits (H15, H20, H21, H26, H27, H29, H31, H32), the load balancer's idle timeout (N2), and where TLS ends for the screens (H41).
 7. Logs, alarms and watching:
    - every alarm in item 13 and its test, and where bounces go (H39);
    - a log of direct database logins, shells on the host or in a task, and reads of secrets (A14). It records who and when, not the query text, which could hold stored values;
@@ -504,7 +504,7 @@ Listed here only. They are made in 9a, phase 5, unless the table says otherwise.
 | 7 | D2 | A job each minute, no message per alert | Accepted |
 | 7 | D3 | Retry only when the email certainly didn't go out | Accepted, then the waits count from each refusal, after your step 7 review |
 | 7 | D4 | Email content | Accepted **with your change**: error type off by default |
-| 7 | D5 | Over 30 an hour: new issues wait for a free slot, up to 24 hours; regressions and spikes are stored, not sent | Accepted **with your change** |
+| 7 | D5 | Over 30 an hour: new issues wait for a free slot, up to 24 hours, and apps take turns; regressions and spikes are stored, not sent | Accepted **with your change** |
 | 7 | D6 | No email for an issue already closed | Accepted |
 | 7 | D7 | Plain SMTP | Accepted |
 | 7 | D8 | `aiosmtpd`, for tests only | Accepted |
@@ -514,7 +514,7 @@ Listed here only. They are made in 9a, phase 5, unless the table says otherwise.
 | 8 | D4 | Sign-in built last in 8a | Accepted |
 | 8 | D5 | No development login | Accepted |
 | 8 | D6 | Roles from Identity's claim, through a required map | Accepted |
-| 8 | D7 | A rule's new numbers go in the audit row | Accepted |
+| 8 | D7 | A rule's new numbers, and an app's on/off value, go in the audit row | Accepted |
 | 8 | D8 | Alert history for Viewer, Developer and Admin | Accepted |
 | 8 | D9 | One small JavaScript file | Accepted |
 | 8 | D10 | One dark theme with corrected contrast | Accepted |
