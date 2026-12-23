@@ -357,6 +357,7 @@ Phases 5a to 5c use real beat and worker processes, the local Redis (database 14
 
 **Phase 6: in the end-to-end stack**
 - Add a fake mail server with TLS to `e2e/compose.yaml`, on a network the sample app can't reach. The `development` alert rule is the one step 6's phase 9b adds (F9).
+- Set `ALERT_EMAIL_HOURLY_CAP` to 200 in this stack only. Every new issue there raises an alert, so the tests before this one may use up close to 30 emails in the hour, and this test's own alert would then wait. The default stays 30, and phase 4d still tests it.
 - Tests:
   - an error in the sample app becomes one email with the right app and link, and no error type;
   - the scan covers every received email, headers included, and the new container's log, and finds nothing;
