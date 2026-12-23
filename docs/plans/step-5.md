@@ -60,7 +60,7 @@ sample-worker (Celery) -+                         +--> redis (TLS)
 - the full log of every container, including one-off and exited ones, listed by the Compose project label. The scan fails unless the `migrate`, `secure_database` and key containers are among them;
 - the tracker's Redis keys and values. A bucket expires 11 seconds after its last use, so a report is sent just before reading, and at least one bucket key must be there.
 
-Recreating a container deletes its log, so each container's log is scanned once more just before that, leaving out only what the test planted.
+Recreating a container deletes its log, so each container's log is scanned once more just before that, skipping at most the exact lines of a traceback the test planted (phase 5b), never a value everywhere.
 
 A finding names the place and a value's label. If a stock line, such as a path in a Postgres start-up message, matches a technical string, that one string is exempted for that one container, in a commented list. Only technical strings such as `/usr/lib` may be exempted, never a fake-PHI value.
 
@@ -164,7 +164,7 @@ It runs once more before teardown, for late reports.
   - **tables:** planted in a text column and in a frames JSON value inside a transaction, found in both, then rolled back and no longer found;
   - **the tracker's Redis:** one value in a string key and one in a hash field, both found, then deleted and no longer found;
   - **logs:** written to each running container's own output, and found in each one;
-  - **the catcher's logger:** in the running web app and worker, one value is logged through `omni_error_catcher` in the message and another in an exception with a traceback. The scan finds all four. That traceback also prints the fake home folder, so the test scans for a clean result first and recreates both containers afterwards. Just before recreating them it scans their logs again, leaving out only the planted lines and that traceback;
+  - **the catcher's logger:** in the running web app and worker, one value is logged through `omni_error_catcher` in the message and another in an exception with a traceback. The scan finds all four. That traceback also prints the fake home folder, so the test scans for a clean result first and recreates both containers afterwards. Just before recreating them it scans their logs again for every usual value. This last scan may skip only the exact lines of that one traceback: each is matched whole and skipped once, as often as it was planted. The fake home folder is never exempted as a value, a pattern or for a container, so the same path on any other line is still a finding, and a test proves that. The planted values aren't among the usual values, so nothing else needs skipping;
   - **the whole path:** a report with a planted made-up name in a function name is sent to the receiver. Nothing can scrub it (the contract's known gap), so it is stored, and the scan finds it.
 - Commit: `test: prove the end-to-end scan finds planted values`.
 
