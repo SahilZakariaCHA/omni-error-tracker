@@ -864,7 +864,9 @@ Listed here only. Made in 8b's phase 9b, once you approve.
 | `system-design.md` 5, roles | Roles come from the claim; Admin has no role assignment (D6) |
 | `system-design.md` 5, audit | What isn't recorded, the `anonymous` actor, the actor for a person with no role, and rule and app values in `action` |
 | `system-design.md` 7 and 9 | Identity uses OIDC, once IT confirms; the new questions in section 4 |
+| `system-design.md` 7, local stack | Step 5's note that there are no screens yet (its C5) is removed: the stack has them from 8b's phase 9a1 |
 | `docs/build-plan.md` | Step 8 becomes 8a and 8b |
+| `e2e/README.md` | Step 6 wrote that the two audit tables are still empty. From 8b's phase 9a2, sign-ins and page views fill `audit_log`, so the scan is evidence about it. `audit_exports` is still empty |
 | Step 5's Dockerfile | Gains `collectstatic` in 8b's phase 9a1. The step 5 plan itself doesn't change |
 | Step 9 | Compliance decides on F14 and the 8-hour limit |
 | Step 9 | **A written process for removing a report that holds a patient's name (F9)**, run by an admin in the database and recorded. It says who approves it, the exact steps, where else a copy may be (the alert email, backups), and what the record holds: who, when, why and which IDs, never the text. No delete button |
