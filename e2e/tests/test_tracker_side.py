@@ -26,7 +26,7 @@ def receiver_connections(stack: Stack) -> int:
 
 
 def test_a_report_without_a_key_gets_401(stack: Stack) -> None:
-    reply = stack.post(good_report(), key=None)
+    reply = stack.post_expecting_401(good_report(), key=None)
 
     assert (reply.status, reply.body) == (401, {"success": False, "data": None, "error": "unauthorized"})
 
@@ -135,4 +135,4 @@ def test_gunicorn_starts_without_a_complaint(stack: Stack) -> None:
 def test_an_unknown_key_gets_401(stack: Stack) -> None:
     unknown = "oek_" + uuid.uuid4().hex + "A" * 11
 
-    assert stack.post(good_report(), key=unknown).status == 401
+    assert stack.post_expecting_401(good_report(), key=unknown).status == 401

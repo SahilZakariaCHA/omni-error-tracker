@@ -1,0 +1,105 @@
+"""What must hold after every end-to-end test: the receiver's log and `sample-app`'s counters.
+
+The catcher retries a 429 or 5xx quietly and drops a refused report, so without this check a
+fault would look like a slow report, or like nothing sent. The receiver writes one fixed line per
+request (tracker/receiver/views.py); this reads them with Docker's timestamps.
+"""
+
+import re
+from collections import defaultdict, deque
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+SAMPLE_APP = "sample-app"
+FAULTS = ("unexpected error", "database unavailable", "counter update failed", "rate limit store unavailable")
+# The receiver lets each key send 200 at once. Staying below this keeps the tests clear of it.
+MOST_REQUESTS_A_MINUTE = 150
+MINUTE = timedelta(seconds=60)
+NO_KEY = "-"
+REPORT_PREFIX = "report "
+REPORT = re.compile(r"report status=(?P<status>\d{3}) code=(?P<code>\S+) key_id=(?P<key_id>\S+) app=(?P<app>\S+) ")
+
+
+@dataclass(frozen=True)
+class Line:
+    at: datetime
+    text: str
+
+
+@dataclass(frozen=True)
+class Report:
+    at: datetime
+    status: int
+    code: str
+    key_id: str
+    app: str
+
+
+def parse(log: str) -> list[Line]:
+    """The lines of a log read with `--timestamps`. Refuses an empty log: it proves nothing."""
+    lines = [_line(text) for text in log.splitlines() if text]
+    if not lines:
+        raise ValueError("the receiver's log is empty")
+    return lines
+
+
+def count_401s(lines: Iterable[Line]) -> int:
+    return sum(report.status == 401 for report in _reports(lines))
+
+
+def problems(lines: Iterable[Line], counters: Mapping[str, int], *, expected_401s: int) -> list[str]:
+    """Everything wrong, one sentence each. `counters` are sample-app's; an empty list means all is well."""
+    lines = list(lines)
+    reports = _reports(lines)
+    unauthorized = count_401s(lines)
+    found = [f"the receiver logged {fault!r}" for line in lines for fault in FAULTS if fault in line.text]
+    found += [problem for report in reports if (problem := _refusal(report))]
+    if unauthorized != expected_401s:
+        found.append(f"{unauthorized} reports got 401, but the tests caused {expected_401s}")
+    found += [f"{SAMPLE_APP}'s {name} is {count}, not 0" for name, count in counters.items() if count]
+    found += [f"key_id={key_id} sent {most} requests within 60 seconds; the limit here is {MOST_REQUESTS_A_MINUTE}"
+              for key_id, most in _busiest_minutes(reports).items() if most > MOST_REQUESTS_A_MINUTE]
+    return found
+
+
+def _line(text: str) -> Line:
+    stamp, _, rest = text.partition(" ")
+    try:
+        return Line(datetime.fromisoformat(stamp), rest)
+    except ValueError:
+        raise ValueError("a log line has no timestamp") from None
+
+
+def _reports(lines: Iterable[Line]) -> list[Report]:
+    return [_report(line) for line in lines if line.text.startswith(REPORT_PREFIX)]
+
+
+def _report(line: Line) -> Report:
+    match = REPORT.match(line.text)
+    if match is None:
+        raise ValueError("a report line isn't in the format this check knows")
+    return Report(line.at, int(match["status"]), match["code"], match["key_id"], match["app"])
+
+
+def _refusal(report: Report) -> str | None:
+    """A 429 or 5xx for anyone, or anything but 202 for the sample app."""
+    refused_sample = report.app == SAMPLE_APP and report.status != 202
+    if report.status == 429 or report.status >= 500 or refused_sample:
+        return f"{report.app} (key_id={report.key_id}) got {report.status} {report.code}"
+    return None
+
+
+def _busiest_minutes(reports: Iterable[Report]) -> dict[str, int]:
+    """The most requests each key sent within any 60 seconds, not only within a clock minute."""
+    recent: defaultdict[str, deque[datetime]] = defaultdict(deque)
+    most: dict[str, int] = {}
+    for report in sorted(reports, key=lambda report: report.at):
+        if report.key_id == NO_KEY:
+            continue
+        window = recent[report.key_id]
+        window.append(report.at)
+        while report.at - window[0] >= MINUTE:
+            window.popleft()
+        most[report.key_id] = max(most.get(report.key_id, 0), len(window))
+    return most

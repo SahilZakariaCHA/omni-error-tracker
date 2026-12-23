@@ -32,6 +32,10 @@ services:
       - -cssl_cert_file=/tls/postgres.crt
       - -cssl_key_file=/tls/postgres.key
       - -chba_file=/etc/postgresql/pg_hba.conf
+      # Its log keeps an error's own line, but not the failed statement or the DETAIL that quotes
+      # the row: both can hold stored values. Production needs the same two settings (step 10).
+      - -clog_min_error_statement=panic
+      - -clog_error_verbosity=terse
     environment:
       POSTGRES_PASSWORD: ${E2E_ADMIN_PASSWORD:?}
       E2E_OWNER_PASSWORD: ${E2E_OWNER_PASSWORD:?}

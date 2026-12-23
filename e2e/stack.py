@@ -23,6 +23,7 @@ from typing import Any
 
 import psycopg
 import redis
+from log_checks import SAMPLE_APP, count_401s, parse, problems
 from scan import CONTRACT, FIXTURES
 
 PROJECT = "omni-error-tracker-e2e"
@@ -45,6 +46,9 @@ BUILD_SECONDS = 900
 COMMAND_SECONDS = 180
 RECEIVER_START_SECONDS = 60
 REQUEST_SECONDS = 20
+# Docker may show a line slightly after the receiver has answered.
+LOG_SECONDS = 2
+COUNTERS = ("scrubbed_count", "invalid_report_count", "app_mismatch_count")
 
 
 class StackError(RuntimeError):
@@ -59,6 +63,7 @@ class Reply:
 
 @dataclass(frozen=True)
 class Container:
+    id: str
     service: str
     running: bool
     user: str
@@ -87,6 +92,8 @@ class Stack:
     run_dir: Path
     secrets: dict[str, str] = field(repr=False)
     keys: dict[str, str] = field(default_factory=dict, repr=False)
+    # How many 401s the start-up check and the tests caused on purpose. Any other is a fault.
+    expected_401s: int = 0
 
     @classmethod
     def create(cls) -> "Stack":
@@ -148,7 +155,7 @@ class Stack:
         deadline = time.monotonic() + RECEIVER_START_SECONDS
         while time.monotonic() < deadline:
             try:
-                reply = self.post(good_report(), key=None)
+                reply = self.post_expecting_401(good_report(), key=None)
             except OSError:
                 if not any(container.service == "receiver" and container.running
                            for container in self.containers()):
@@ -203,6 +210,12 @@ class Stack:
             with refused:
                 return Reply(refused.code, json.load(refused))
 
+    def post_expecting_401(self, report: Any, *, key: str | None) -> Reply:
+        """Posts with a key that must be refused. The log check then expects one more 401."""
+        reply = self.post(report, key=key)
+        self.expected_401s += 1
+        return reply
+
     def admin(self, *, sslmode: str = "verify-full") -> psycopg.Connection:
         """A new connection to the tracker database as its admin."""
         host, port = self.address("postgres", 5432)
@@ -216,8 +229,33 @@ class Stack:
                               "ssl": True, "ssl_ca_certs": str(self.ca), "ssl_cert_reqs": ssl.CERT_REQUIRED,
                               "ssl_check_hostname": True, "socket_timeout": 5, "decode_responses": True, **options})
 
-    def log(self, service: str) -> str:
-        return self.compose("logs", "--no-color", "--no-log-prefix", service)
+    def log(self, service: str, *options: str) -> str:
+        return self.compose("logs", "--no-color", "--no-log-prefix", *options, service)
+
+    def log_problems(self) -> list[str]:
+        """What the receiver's log and sample-app's counters show to be wrong (log_checks.py)."""
+        deadline = time.monotonic() + LOG_SECONDS
+        lines = parse(self.log("receiver", "--timestamps"))
+        while count_401s(lines) < self.expected_401s and time.monotonic() < deadline:
+            time.sleep(0.1)
+            lines = parse(self.log("receiver", "--timestamps"))
+        with self.admin() as admin:
+            row = admin.execute(f"SELECT {', '.join(COUNTERS)} FROM apps WHERE name = %s", [SAMPLE_APP]).fetchone()
+        if row is None:
+            raise StackError(f"{SAMPLE_APP} has no row in apps")
+        return problems(lines, dict(zip(COUNTERS, row, strict=True)), expected_401s=self.expected_401s)
+
+    def container_logs(self) -> dict[str, str]:
+        """Each container's whole log by service, one-off and exited ones included (Compose's own
+        `logs` leaves one-off containers out). Fails if a setup step's container is missing."""
+        logs: dict[str, str] = {}
+        for container in self.containers():
+            log = _run(["docker", "logs", container.id], seconds=COMMAND_SECONDS, with_errors=True)
+            logs[container.service] = logs.get(container.service, "") + log
+        missing = set(SETUP_STEPS) - logs.keys()
+        if missing:
+            raise StackError(f"no container, so no log, for {sorted(missing)}")
+        return logs
 
     def containers(self) -> list[Container]:
         """Every container of the project, one-off and exited ones included."""
@@ -228,19 +266,23 @@ class Stack:
 
 def _container(detail: dict[str, Any]) -> Container:
     ports = detail["HostConfig"]["PortBindings"] or {}
-    return Container(service=detail["Config"]["Labels"]["com.docker.compose.service"],
+    return Container(id=detail["Id"], service=detail["Config"]["Labels"]["com.docker.compose.service"],
                      running=detail["State"]["Running"], user=detail["Config"]["User"],
                      read_only=detail["HostConfig"]["ReadonlyRootfs"],
                      published_addresses=tuple(binding["HostIp"] for bindings in ports.values()
                                                for binding in bindings))
 
 
-def _run(command: list[str], *, seconds: int, environment: Mapping[str, str] | None = None) -> str:
-    """Runs a command and returns its output. A failure shows what it printed, never its environment."""
+def _run(command: list[str], *, seconds: int, environment: Mapping[str, str] | None = None,
+         with_errors: bool = False) -> str:
+    """Runs a command and returns its output, with what it wrote to stderr if asked for.
+
+    A failure shows what it printed, never its environment.
+    """
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=seconds, env=environment, check=False)
     except FileNotFoundError:
         raise StackError(f"{command[0]} isn't installed; the end-to-end run needs it") from None
     if done.returncode != 0:
         raise StackError(f"{' '.join(command[:8])} failed ({done.returncode}):\n{done.stdout}{done.stderr}")
-    return done.stdout
+    return done.stdout + done.stderr if with_errors else done.stdout
