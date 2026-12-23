@@ -1,0 +1,13 @@
+# Everything an image build must never see, then what it doesn't need.
+.git
+**/.env
+**/.env.*
+**/.venv
+.claude
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.coverage
+docs
+tracker/tests
+tracker/conftest.py

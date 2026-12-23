@@ -1,0 +1,57 @@
+"""The harness itself, without Docker: it can only ever act on the end-to-end project."""
+
+import os
+import stat
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+import stack as stack_module
+from stack import PROJECT, Stack, compose_command, compose_environment
+
+
+@pytest.fixture
+def unstarted() -> Iterator[Stack]:
+    made = Stack.create()
+    yield made
+    made.remove_run_dir()
+
+
+def test_every_compose_command_names_the_end_to_end_project_and_file() -> None:
+    command = compose_command("down", "-v")
+
+    assert PROJECT == "omni-error-tracker-e2e"
+    assert command[:6] == ["docker", "compose", "-p", PROJECT, "-f", str(stack_module.COMPOSE_FILE)]
+    assert Path(command[5]).parent.name == "e2e"
+
+
+def test_compose_settings_in_the_shell_never_reach_the_harness(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "omni-error-tracker")
+    monkeypatch.setenv("COMPOSE_FILE", "/somewhere/compose.yaml")
+
+    environment = compose_environment({"E2E_EXAMPLE": "value"})
+
+    assert not [name for name in environment if name.startswith("COMPOSE_")]
+    assert environment["E2E_EXAMPLE"] == "value"
+
+
+def test_each_run_has_its_own_strong_secrets() -> None:
+    first, second = Stack.create(), Stack.create()
+    try:
+        assert first.secrets.keys() == second.secrets.keys()
+        assert len({*first.secrets.values(), *second.secrets.values()}) == 2 * len(first.secrets)
+        assert all(len(value) >= 32 for value in first.secrets.values())
+        assert not any(value in repr(first) for value in first.secrets.values())
+    finally:
+        first.remove_run_dir()
+        second.remove_run_dir()
+
+
+def test_private_files_are_only_readable_by_the_person_running_the_tests(unstarted: Stack) -> None:
+    unstarted.make_certificates()
+
+    keys = list(unstarted.run_dir.rglob("*.key"))
+    assert {path.name for path in keys} == {"postgres.key", "redis.key"}  # the CA's own key is gone
+    assert {stat.S_IMODE(path.stat().st_mode) for path in keys} == {0o600}
+    assert stat.S_IMODE(unstarted.run_dir.stat().st_mode) == 0o700
+    assert unstarted.run_dir.stat().st_uid == os.getuid()
