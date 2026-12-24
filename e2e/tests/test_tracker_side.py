@@ -117,14 +117,15 @@ def test_ports_are_published_on_loopback_only(stack: Stack) -> None:
     published = {(container.service, address) for container in stack.containers()
                  for address in container.published_addresses}
 
-    assert published == {(service, "127.0.0.1") for service in ("receiver", "postgres", "redis")}
+    assert published == {(service, "127.0.0.1") for service in ("receiver", "postgres", "redis", "sample-web")}
 
 
-def test_the_receiver_runs_without_root_or_a_writable_image(stack: Stack) -> None:
-    [receiver] = [container for container in stack.containers() if container.service == "receiver"]
+@pytest.mark.parametrize("service", ["receiver", "sample-web"])
+def test_the_apps_run_without_root_or_a_writable_image(stack: Stack, service: str) -> None:
+    [container] = [container for container in stack.containers() if container.service == service]
 
-    assert receiver.user not in ("", "0", "root")
-    assert receiver.read_only
+    assert container.user not in ("", "0", "root")
+    assert container.read_only
 
 
 def test_gunicorn_starts_without_a_complaint(stack: Stack) -> None:

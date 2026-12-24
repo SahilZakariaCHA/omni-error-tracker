@@ -1,0 +1,68 @@
+"""Pages that work normally, and fail as the request's case says if it names one (records/cases.py)."""
+
+import importlib.util
+
+from billing import services
+from django.http import HttpRequest, HttpResponse
+
+from records import cases, imports, lookup, models
+
+SCRATCH_FILE = "/home/jane.testpatient/scratch/patch.py"
+
+
+def invoice(request: HttpRequest, id: int) -> HttpResponse:
+    if request.case:
+        services.total(cases.error(request.case["exception"]))
+    return HttpResponse("ok")
+
+
+def patients(request: HttpRequest) -> HttpResponse:
+    if request.case:
+        source = cases.source_file(request.case)
+        if source == "records/lookup.py":
+            lookup.find(cases.error(request.case["exception"]))
+        if source == SCRATCH_FILE:
+            _apply_scratch_patch(cases.error(request.case["exception"]))
+        _fail(request.case)
+    return HttpResponse("ok")
+
+
+def new_patient(request: HttpRequest) -> HttpResponse:
+    if request.case:
+        if cases.source_file(request.case) == "records/models.py":
+            models.save(cases.error(request.case["exception"]))
+        _fail(request.case)
+    return HttpResponse("ok")
+
+
+def patient(request: HttpRequest, name: str) -> HttpResponse:
+    if request.case:
+        _fail(request.case)
+    return HttpResponse("ok")
+
+
+def import_file(request: HttpRequest) -> HttpResponse:
+    if request.case:
+        # Not JSON, so the standard library raises the case's error itself.
+        imports.parse(request.case["exception"]["args"][0])
+    return HttpResponse("ok")
+
+
+def nightly_import(request: HttpRequest) -> HttpResponse:
+    if request.case:
+        imports.run_nightly(request.case)
+    return HttpResponse("ok")
+
+
+def _fail(simulate: cases.Simulate) -> None:
+    """Fails here, with the case's local variables really in this frame."""
+    values = simulate.get("locals", {})
+    patient_name, dob = values.get("patient_name"), values.get("dob")  # noqa: F841 - only to be in the frame
+    raise cases.error(simulate["exception"])
+
+
+def _apply_scratch_patch(error: BaseException) -> None:
+    spec = importlib.util.spec_from_file_location("patch", SCRATCH_FILE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.apply(error)

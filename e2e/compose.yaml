@@ -89,6 +89,35 @@ services:
     # "ingest" is the network apps send from. Postgres and Redis aren't on it.
     networks: [tracker, ingest]
 
+  # A stand-in for an Omni app: Django under gunicorn, with the catcher installed.
+  sample-web:
+    build:
+      context: ..
+      dockerfile: e2e/sample_app/Dockerfile
+    image: omni-error-tracker-e2e-sample
+    pull_policy: never
+    environment:
+      DJANGO_SETTINGS_MODULE: sample_site.settings
+      SAMPLE_SECRET_KEY: ${E2E_SAMPLE_SECRET_KEY:?}
+      SAMPLE_CASES: /run/cases/catcher_inputs.json
+      OMNI_ERROR_ENABLED: "true"
+      # Plain HTTP: allowed only because the environment is development and the address private.
+      OMNI_ERROR_URL: http://receiver:8000
+      # Made by the keys step, so it is empty until then, and the app starts after that.
+      OMNI_ERROR_KEY: ${E2E_SAMPLE_KEY?}
+      OMNI_ERROR_APP: sample-app
+      OMNI_ERROR_ENVIRONMENT: development
+    ports: ["127.0.0.1::8000"]
+    # Only the network apps send from: Postgres and the tracker's Redis aren't on it.
+    networks: [ingest]
+    volumes:
+      # The fake PHI is mounted, never part of the image.
+      - ../contract/v1/fixtures/fake_phi/catcher_inputs.json:/run/cases/catcher_inputs.json:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   # One-off containers, run in this order by stack.py and kept so their logs can be read.
 
   certificates:

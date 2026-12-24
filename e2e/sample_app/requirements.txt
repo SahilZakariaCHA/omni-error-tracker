@@ -1,0 +1,4 @@
+# The sample app's own dependencies, as a real Omni app would list them. The catcher itself is
+# installed from this repository (Dockerfile).
+Django==5.2.20
+gunicorn==27.0.1

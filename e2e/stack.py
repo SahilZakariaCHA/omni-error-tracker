@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,10 +33,10 @@ COMPOSE_FILE = E2E / "compose.yaml"
 RUN_DIR_PREFIX = "omni-error-tracker-e2e-"
 KEEP_VARIABLE = "E2E_KEEP"
 SECRET_NAMES = ("E2E_ADMIN_PASSWORD", "E2E_OWNER_PASSWORD", "E2E_RECEIVER_PASSWORD", "E2E_REDIS_PASSWORD",
-                "E2E_DJANGO_SECRET_KEY", "E2E_KEY_HASH_SECRET")
+                "E2E_DJANGO_SECRET_KEY", "E2E_KEY_HASH_SECRET", "E2E_SAMPLE_SECRET_KEY")
 # In order: each needs the one before it.
 SETUP_STEPS = ("migrate", "secure-database", "keys")
-# The app the tests post as themselves. The sample app has its own key (phase 3).
+# The app the tests post as themselves. The sample app has its own key.
 DIRECT_APP = "old-catcher"
 ENVIRONMENT = "development"
 PROTOCOL = json.loads((CONTRACT / "protocol.json").read_text(encoding="utf-8"))
@@ -44,7 +44,7 @@ ENDPOINT = "/api/errors/v1/events"
 CERTIFICATE_DAYS = "2"
 BUILD_SECONDS = 900
 COMMAND_SECONDS = 180
-RECEIVER_START_SECONDS = 60
+START_SECONDS = 60
 REQUEST_SECONDS = 20
 # Docker may show a line slightly after the receiver has answered.
 LOG_SECONDS = 2
@@ -69,6 +69,7 @@ class Container:
     user: str
     read_only: bool
     published_addresses: tuple[str, ...]
+    addresses: tuple[str, ...]
 
 
 def compose_command(*arguments: str) -> list[str]:
@@ -108,14 +109,17 @@ class Stack:
         self._remove_old_run_dirs()
         self.make_certificates()
         (self.run_dir / "keys").mkdir(mode=0o700)
-        self.compose("build", "receiver", seconds=BUILD_SECONDS)
+        self.compose("build", "receiver", "sample-web", seconds=BUILD_SECONDS)
         self._run_once("certificates")
         self.compose("up", "-d", "--wait", "postgres", "redis", seconds=BUILD_SECONDS)  # may pull
         for step in SETUP_STEPS:
             self._run_once(step)
         self.keys = json.loads((self.run_dir / "keys" / "keys.json").read_text(encoding="utf-8"))
         self.compose("up", "-d", "--no-build", "receiver")
-        self._wait_for_receiver()
+        self._wait_until_ready("receiver", self._receiver_is_ready)
+        # --no-deps: it depends on nothing here, and must never restart the tracker side.
+        self.compose("up", "-d", "--no-build", "--no-deps", "sample-web")
+        self._wait_until_ready("sample-web", self._sample_web_is_ready)
 
     def finish(self) -> None:
         """Removes everything this run made, unless E2E_KEEP=1 asks to leave it running."""
@@ -141,31 +145,46 @@ class Stack:
             if folder != self.run_dir and folder.stat().st_uid == os.getuid():
                 shutil.rmtree(folder)
 
-    def compose(self, *arguments: str, seconds: int = COMMAND_SECONDS) -> str:
+    def compose(self, *arguments: str, seconds: int = COMMAND_SECONDS, with_errors: bool = False) -> str:
         environment = compose_environment({**self.secrets, "E2E_RUN_DIR": str(self.run_dir),
-                                           "E2E_USER": f"{os.getuid()}:{os.getgid()}"})
-        return _run(compose_command(*arguments), seconds=seconds, environment=environment)
+                                           "E2E_USER": f"{os.getuid()}:{os.getgid()}",
+                                           # Empty until the keys step has run.
+                                           "E2E_SAMPLE_KEY": self.keys.get(SAMPLE_APP, "")})
+        return _run(compose_command(*arguments), seconds=seconds, environment=environment, with_errors=with_errors)
 
     def _run_once(self, service: str) -> None:
         # Never --rm: these containers' logs are scanned too.
         self.compose("run", "--no-deps", "-T", service)
 
-    def _wait_for_receiver(self) -> None:
-        """Waits for one real answer. It sends no key, so the log gains exactly one 401."""
-        deadline = time.monotonic() + RECEIVER_START_SECONDS
+    def _wait_until_ready(self, service: str, is_ready: Callable[[], None]) -> None:
+        """Calls `is_ready` until it gets an answer. A wrong answer raises at once."""
+        deadline = time.monotonic() + START_SECONDS
         while time.monotonic() < deadline:
             try:
-                reply = self.post_expecting_401(good_report(), key=None)
+                is_ready()
             except OSError:
-                if not any(container.service == "receiver" and container.running
-                           for container in self.containers()):
-                    raise StackError(f"the receiver stopped:\n{self.log('receiver')}") from None
+                if not any(container.service == service and container.running for container in self.containers()):
+                    raise StackError(f"{service} stopped:\n{self.log(service)}") from None
                 time.sleep(0.2)
-                continue
-            if reply.status != 401:
-                raise StackError(f"the receiver answered {reply.status} to a report without a key")
-            return
-        raise StackError(f"the receiver didn't answer in {RECEIVER_START_SECONDS} s:\n{self.log('receiver')}")
+            else:
+                return
+        raise StackError(f"{service} didn't answer in {START_SECONDS} s:\n{self.log(service)}")
+
+    def _receiver_is_ready(self) -> None:
+        """One real answer. It sends no key, so the log gains exactly one 401."""
+        reply = self.post_expecting_401(good_report(), key=None)
+        if reply.status != 401:
+            raise StackError(f"the receiver answered {reply.status} to a report without a key")
+
+    def _sample_web_is_ready(self) -> None:
+        """A page that works. urllib raises HTTPError, an OSError, for a 500, so that is checked too."""
+        host, port = self.address("sample-web", 8000)
+        try:
+            with urllib.request.urlopen(f"http://{host}:{port}/patients/", timeout=REQUEST_SECONDS):
+                pass
+        except urllib.error.HTTPError as failed:
+            with failed:
+                raise StackError(f"sample-web answered {failed.code} to a page that should work") from None
 
     # Certificates.
 
@@ -229,6 +248,10 @@ class Stack:
                               "ssl": True, "ssl_ca_certs": str(self.ca), "ssl_cert_reqs": ssl.CERT_REQUIRED,
                               "ssl_check_hostname": True, "socket_timeout": 5, "decode_responses": True, **options})
 
+    def execute(self, service: str, *command: str) -> str:
+        """Runs a command inside a running container. Its output isn't part of that container's log."""
+        return self.compose("exec", "-T", service, *command, with_errors=True)
+
     def log(self, service: str, *options: str) -> str:
         return self.compose("logs", "--no-color", "--no-log-prefix", *options, service)
 
@@ -270,7 +293,9 @@ def _container(detail: dict[str, Any]) -> Container:
                      running=detail["State"]["Running"], user=detail["Config"]["User"],
                      read_only=detail["HostConfig"]["ReadonlyRootfs"],
                      published_addresses=tuple(binding["HostIp"] for bindings in ports.values()
-                                               for binding in bindings))
+                                               for binding in bindings),
+                     addresses=tuple(network["IPAddress"] for network in detail["NetworkSettings"]["Networks"].values()
+                                     if network["IPAddress"]))
 
 
 def _run(command: list[str], *, seconds: int, environment: Mapping[str, str] | None = None,
