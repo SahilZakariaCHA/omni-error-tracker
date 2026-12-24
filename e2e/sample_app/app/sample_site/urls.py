@@ -1,4 +1,4 @@
-"""The URL patterns the contract's cases name, and one page that logs."""
+"""The URL patterns the contract's cases name, one page that logs and one that queues tasks."""
 
 from django.urls import path
 from records import views
@@ -10,4 +10,5 @@ urlpatterns = [
     path("patients/<str:name>/", views.patient),
     path("imports/", views.import_file),
     path("imports/nightly/", views.nightly_import),
+    path("tasks/", views.queue_task),
 ]

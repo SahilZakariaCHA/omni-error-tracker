@@ -12,12 +12,16 @@ ROOT_URLCONF = "sample_site.urls"
 WSGI_APPLICATION = "sample_site.wsgi.application"
 USE_TZ = True
 
-INSTALLED_APPS = ["omni_error_catcher"]
+INSTALLED_APPS = ["omni_error_catcher", "records", "exports"]
 MIDDLEWARE = [
     "omni_error_catcher.middleware.route_middleware",
     "django.middleware.common.CommonMiddleware",
     "records.middleware.case_middleware",
 ]
+
+CELERY_BROKER_URL = os.environ["SAMPLE_BROKER_URL"]
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_TASK_IGNORE_RESULT = True  # nothing reads results, so none are stored
 
 # The contract's fake-PHI cases, mounted when the container starts.
 CASES_FILE = Path(os.environ["SAMPLE_CASES"])

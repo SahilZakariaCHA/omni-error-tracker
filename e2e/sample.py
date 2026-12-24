@@ -15,6 +15,8 @@ from stack import REQUEST_SECONDS, Stack
 CASE_HEADER = "X-Sample-Case"
 # The logging cases have no request of their own, so they go to a page that logs.
 LOGGING_ROUTE = "/imports/nightly/"
+# The page that hands a case to the worker instead of failing itself.
+QUEUE_ROUTE = "/tasks/"
 # Reports arrive in the background. A catcher retry alone can take about 5 seconds.
 ARRIVAL_SECONDS = 15
 # After the last expected event, or when none is expected: long enough for one more to show up.
@@ -22,7 +24,17 @@ SETTLE_SECONDS = 1.5
 CASES: dict[str, dict[str, Any]] = {
     case["name"]: case
     for case in json.loads((FIXTURES / "fake_phi/catcher_inputs.json").read_text(encoding="utf-8"))["inputs"]}
-WEB_CASES = {name: case for name, case in CASES.items() if "celery" not in case["simulate"]}
+CELERY_CASES = {name: case for name, case in CASES.items() if "celery" in case["simulate"]}
+WEB_CASES = {name: case for name, case in CASES.items() if name not in CELERY_CASES}
+PROBE = """
+import socket, sys
+try:
+    socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2).close()
+except OSError:
+    print("unreachable")
+else:
+    print("reachable")
+"""
 
 
 @dataclass(frozen=True)
@@ -35,12 +47,13 @@ class Event:
     frames: list[dict[str, Any]]
 
 
-def send(stack: Stack, name: str, *, without: str | None = None) -> int:
+def send(stack: Stack, name: str, *, without: str | None = None, page: str = LOGGING_ROUTE) -> int:
     """Makes the case's request to sample-web, with everything the case says it carries.
 
-    `without` leaves one part out, such as "cookies", which the app must notice.
+    `without` leaves one part out, such as "cookies", which the app must notice. A case with no
+    request of its own goes to `page`.
     """
-    simulated = WEB_CASES[name]["simulate"].get("request", {"path": LOGGING_ROUTE})
+    simulated = CASES[name]["simulate"].get("request", {"path": page})
     request = {part: value for part, value in simulated.items() if part != without}
     path = request["path"] + (f"?{request['query']}" if "query" in request else "")
     headers = {CASE_HEADER: name, **request.get("headers", {})}
@@ -58,6 +71,14 @@ def send(stack: Stack, name: str, *, without: str | None = None) -> int:
         return answer.status
     finally:
         connection.close()
+
+
+def reaches(stack: Stack, source: str, host: str, port: int) -> bool:
+    """Whether a program inside `source` can connect to `host`."""
+    answer = stack.execute(source, "python", "-c", PROBE, host, str(port)).strip()
+    if answer not in ("reachable", "unreachable"):
+        raise ValueError("the probe gave no answer")
+    return answer == "reachable"
 
 
 def last_event_id(stack: Stack) -> int:

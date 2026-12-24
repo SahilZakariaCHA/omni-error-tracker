@@ -3,9 +3,10 @@
 import importlib.util
 
 from billing import services
+from celery import current_app
 from django.http import HttpRequest, HttpResponse
 
-from records import cases, imports, lookup, models
+from records import cases, imports, lookup, models, tasks
 
 SCRATCH_FILE = "/home/jane.testpatient/scratch/patch.py"
 
@@ -51,6 +52,16 @@ def import_file(request: HttpRequest) -> HttpResponse:
 def nightly_import(request: HttpRequest) -> HttpResponse:
     if request.case:
         imports.run_nightly(request.case)
+    return HttpResponse("ok")
+
+
+def queue_task(request: HttpRequest) -> HttpResponse:
+    """Hands the case to the worker, its fake PHI in the task's arguments as in any Celery app."""
+    if request.case and "celery" in request.case:
+        task = request.case["celery"]
+        current_app.send_task(task["task"], args=task["args"], kwargs=task["kwargs"])
+    elif request.case:
+        tasks.nightly_import.delay(request.case)
     return HttpResponse("ok")
 
 

@@ -23,6 +23,32 @@ x-tracker-environment: &tracker-environment
   TRACKER_DB_SSLMODE: verify-full
   PGSSLROOTCERT: /run/tls/ca.crt
 
+# A stand-in for an Omni app: one image, run as a web server and as a Celery worker.
+x-sample: &sample
+  image: omni-error-tracker-e2e-sample
+  pull_policy: never
+  environment:
+    DJANGO_SETTINGS_MODULE: sample_site.settings
+    SAMPLE_SECRET_KEY: ${E2E_SAMPLE_SECRET_KEY:?}
+    SAMPLE_CASES: /run/cases/catcher_inputs.json
+    SAMPLE_BROKER_URL: redis://broker:6379/0
+    OMNI_ERROR_ENABLED: "true"
+    # Plain HTTP: allowed only because the environment is development and the address private.
+    OMNI_ERROR_URL: http://receiver:8000
+    # Made by the keys step, so it is empty until then, and the app starts after that.
+    OMNI_ERROR_KEY: ${E2E_SAMPLE_KEY?}
+    OMNI_ERROR_APP: sample-app
+    OMNI_ERROR_ENVIRONMENT: development
+  # The network apps send from, and the sample app's own. Postgres and the tracker's Redis are on neither.
+  networks: [ingest, broker]
+  volumes:
+    # The fake PHI is mounted, never part of the image.
+    - ../contract/v1/fixtures/fake_phi/catcher_inputs.json:/run/cases/catcher_inputs.json:ro
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   postgres:
     image: postgres:18.7
@@ -89,34 +115,33 @@ services:
     # "ingest" is the network apps send from. Postgres and Redis aren't on it.
     networks: [tracker, ingest]
 
-  # A stand-in for an Omni app: Django under gunicorn, with the catcher installed.
+  # Django under gunicorn, with the catcher installed.
   sample-web:
+    <<: *sample
     build:
       context: ..
       dockerfile: e2e/sample_app/Dockerfile
-    image: omni-error-tracker-e2e-sample
-    pull_policy: never
-    environment:
-      DJANGO_SETTINGS_MODULE: sample_site.settings
-      SAMPLE_SECRET_KEY: ${E2E_SAMPLE_SECRET_KEY:?}
-      SAMPLE_CASES: /run/cases/catcher_inputs.json
-      OMNI_ERROR_ENABLED: "true"
-      # Plain HTTP: allowed only because the environment is development and the address private.
-      OMNI_ERROR_URL: http://receiver:8000
-      # Made by the keys step, so it is empty until then, and the app starts after that.
-      OMNI_ERROR_KEY: ${E2E_SAMPLE_KEY?}
-      OMNI_ERROR_APP: sample-app
-      OMNI_ERROR_ENVIRONMENT: development
     ports: ["127.0.0.1::8000"]
-    # Only the network apps send from: Postgres and the tracker's Redis aren't on it.
-    networks: [ingest]
-    volumes:
-      # The fake PHI is mounted, never part of the image.
-      - ../contract/v1/fixtures/fake_phi/catcher_inputs.json:/run/cases/catcher_inputs.json:ro
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+
+  # The same app's Celery worker, with prefork, the kind the catcher supports.
+  sample-worker:
+    <<: *sample
+    # --quiet leaves out the start-up banner, which at log level INFO lists every task by name. Celery only takes it
+    # before the subcommand.
+    command: ["celery", "--quiet", "-A", "sample_site", "worker", "--pool", "prefork", "--concurrency", "2"]
+
+  # The sample app's own broker. Task arguments hold fake PHI and pass through it, as in any
+  # Celery app, so it is never the tracker's Redis. No port is published and nothing is saved.
+  broker:
+    image: redis:8.4.10
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks: [broker]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
 
   # One-off containers, run in this order by stack.py and kept so their logs can be read.
 
@@ -170,6 +195,7 @@ services:
 networks:
   tracker:
   ingest:
+  broker:
 
 volumes:
   pgdata:

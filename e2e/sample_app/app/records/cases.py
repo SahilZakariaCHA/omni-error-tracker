@@ -35,6 +35,12 @@ def source_file(simulate: Simulate) -> str:
     return simulate["source_file"].removeprefix(f"{settings.BASE_DIR}/")
 
 
+def for_task_file(file: str) -> Simulate:
+    """The one Celery case that fails in this file."""
+    [simulate] = [each for each in _load().values() if "celery" in each and each["source_file"] == file]
+    return simulate
+
+
 def user_of(simulate: Simulate | None) -> SimpleNamespace:
     """A stand-in for a logged-in user: this app has no database to keep one in."""
     return SimpleNamespace(**(simulate or {}).get("request", {}).get("user", {}))

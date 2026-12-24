@@ -111,15 +111,16 @@ class Stack:
         (self.run_dir / "keys").mkdir(mode=0o700)
         self.compose("build", "receiver", "sample-web", seconds=BUILD_SECONDS)
         self._run_once("certificates")
-        self.compose("up", "-d", "--wait", "postgres", "redis", seconds=BUILD_SECONDS)  # may pull
+        self.compose("up", "-d", "--wait", "postgres", "redis", "broker", seconds=BUILD_SECONDS)  # may pull
         for step in SETUP_STEPS:
             self._run_once(step)
         self.keys = json.loads((self.run_dir / "keys" / "keys.json").read_text(encoding="utf-8"))
         self.compose("up", "-d", "--no-build", "receiver")
         self._wait_until_ready("receiver", self._receiver_is_ready)
         # --no-deps: it depends on nothing here, and must never restart the tracker side.
-        self.compose("up", "-d", "--no-build", "--no-deps", "sample-web")
+        self.compose("up", "-d", "--no-build", "--no-deps", "sample-web", "sample-worker")
         self._wait_until_ready("sample-web", self._sample_web_is_ready)
+        self._wait_until_ready("sample-worker", self._sample_worker_is_ready)
 
     def finish(self) -> None:
         """Removes everything this run made, unless E2E_KEEP=1 asks to leave it running."""
@@ -185,6 +186,13 @@ class Stack:
         except urllib.error.HTTPError as failed:
             with failed:
                 raise StackError(f"sample-web answered {failed.code} to a page that should work") from None
+
+    def _sample_worker_is_ready(self) -> None:
+        """The worker's own answer to a ping, which it gives once it is taking tasks."""
+        try:
+            self.execute("sample-worker", "celery", "-A", "sample_site", "inspect", "ping")
+        except StackError as failed:
+            raise ConnectionError("no worker answered the ping") from failed
 
     # Certificates.
 
