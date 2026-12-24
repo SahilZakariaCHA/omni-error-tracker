@@ -4,7 +4,13 @@ Catches errors in Django apps and Celery workers and sends them to the Omni erro
 
 ## Installing
 
-How the 12 Omni repos get the package is still open (git URL, private index or copied wheel). With a git URL:
+What works today is installing from a local checkout of this repository, into the app's own virtualenv:
+
+```bash
+python -m pip install /path/to/omni-error-tracker/catcher
+```
+
+How the 12 Omni repos will get the package is undecided (git URL, private index or copied wheel). With a git URL, the requirement line would look like this, but **it is untested**:
 
 ```
 omni-error-catcher @ git+ssh://git@github.com/<org>/omni-error-tracker@<tag>#subdirectory=catcher
@@ -23,6 +29,8 @@ Supported: Python 3.10+, Django 4.2+, Celery 5.3+, with gunicorn (sync workers, 
 
 ## Settings
 
+These are **environment variables, not Django settings**. Set them in the environment of every process that runs the app, web and Celery worker alike.
+
 | Variable | Value |
 |---|---|
 | `OMNI_ERROR_ENABLED` | `true` or `false` (also `1`/`0`, `yes`/`no`, `on`/`off`) |
@@ -32,7 +40,9 @@ Supported: Python 3.10+, Django 4.2+, Celery 5.3+, with gunicorn (sync workers, 
 | `OMNI_ERROR_ENVIRONMENT` | `production`, `staging` or `development`, matching the key |
 | `OMNI_ERROR_PROJECT_ROOT` | Optional. Folder that app paths are made relative to. Defaults to Django's `BASE_DIR` |
 
-If a setting is missing or invalid, the catcher stays off and logs one warning per process naming the variable, never its value. The app runs normally. `OMNI_ERROR_ENABLED=false` switches it off without a warning.
+**In `settings.py` they do nothing.** The catcher never reads an `OMNI_ERROR_*` name from Django's settings. If they are only there, the app runs normally, but the catcher stays off and logs `Omni error catcher is off: OMNI_ERROR_ENABLED is missing or invalid.` An `OMNI_ERROR_PROJECT_ROOT` there is ignored without a warning. The only Django setting the catcher reads is `BASE_DIR`.
+
+If a variable is missing or invalid, the catcher stays off and logs one warning per process naming the variable, never its value. The app runs normally. `OMNI_ERROR_ENABLED=false` switches it off without a warning.
 
 If no project root is usable, the catcher still runs, but app files are sent as `<redacted>`, which makes grouping worse. The folders that hold users' home folders are refused, because stripping one would leave the username at the start of every path: `/`, `/root`, `/mnt`, `/mnt/<drive>`, and any folder named `home` or `Users` wherever it is, such as `/home`, `/var/home`, `/mnt/c/Users` or `/Volumes/Data/Users`. Case is ignored, because WSL's Windows drives and macOS ignore it. So a project folder that is itself named `home` or `Users` can't be the root; set `OMNI_ERROR_PROJECT_ROOT` to its parent. A single user's folder, such as `/home/jane` or `/home/app`, is fine: it is stripped from every path, so the name never appears. So are folders inside one, and deployment folders such as `/mnt/efs`.
 
