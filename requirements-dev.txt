@@ -2,6 +2,7 @@
 pytest==9.2.0
 pytest-cov==7.1.0
 pytest-django==4.14.0
+ruff==0.17.8
 
 # Test hosts for the catcher. It must not depend on these itself.
 # (gunicorn, also a host, comes in through tracker/requirements.txt.)
