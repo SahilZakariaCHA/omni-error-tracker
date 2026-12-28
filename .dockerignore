@@ -1,13 +1,23 @@
-# Everything an image build must never see, then what it doesn't need.
-.git
+# Nothing enters an image build but what the two Dockerfiles copy, so a stray key, dump or .env
+# file elsewhere can't. In those folders, the patterns below leave out what isn't source.
+*
+!tracker
+!contract/v1
+!catcher
+!e2e/sample_app
 **/.env
 **/.env.*
+**/*.env
+**/.envrc
+**/*.pem
+**/*.key
+**/*.sql
+**/*.dump
 **/.venv
-.claude
 **/__pycache__
 **/.pytest_cache
 **/.ruff_cache
-**/.coverage
-docs
+**/.coverage*
 tracker/tests
 tracker/conftest.py
+catcher/tests
