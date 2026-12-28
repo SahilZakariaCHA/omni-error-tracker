@@ -151,7 +151,7 @@ The receiver computes it after scrubbing:
 4. Build compact JSON: `[mode, error_type, [[file, function], ...]]`, where mode is `in_app`, `all` or `none`.
 5. Store `v1:` followed by the SHA-256 of that text in hex.
 
-`event_id`, `task`, `route`, `timestamp`, line numbers, app and environment are not hashed. Line numbers move between releases. The same failure reached from two tasks is one issue, and the task name stays on each event. Issues are unique on `(app, environment, fingerprint)`.
+`event_id`, `task`, `route`, `timestamp`, line numbers, app and environment are not hashed. Line numbers move between releases. The same failure reached from two tasks is one issue only if the tasks share their top 3 in-app frames; the task name stays on each event. Issues are unique on `(app, environment, fingerprint)`.
 
 ## Fixtures
 

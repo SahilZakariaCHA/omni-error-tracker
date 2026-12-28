@@ -1,6 +1,6 @@
 # Tracker (server side)
 
-The Django project for the error tracker. Step 3 built the database schema and step 4 the receiver. Jobs come in step 6, alerts in step 7 and screens in step 8. Plans and decisions: `docs/plans/step-3.md` and `docs/plans/step-4.md`. Design: `docs/design/system-design.md`, sections 2 and 3.
+The Django project for the error tracker. Step 3 built the database schema and step 4 the receiver. The end-to-end run with the catcher is in `e2e/` ([README](../e2e/README.md)). Jobs come in step 6, alerts in step 7 and screens in step 8. Plans and decisions: `docs/plans/step-3.md` and `docs/plans/step-4.md`. Design: `docs/design/system-design.md`, sections 2 and 3.
 
 It targets **Postgres 18** and uses core Postgres only: no extensions, nothing tied to a host. A test checks the server's major version against `EXPECTED_PG_MAJOR`.
 
@@ -124,6 +124,7 @@ Tests check all of this, including that the triggers stay enabled.
 - **Serving it.** On its own: `gunicorn config.wsgi_receiver:application` from `tracker/`, with `TRACKER_DB_USER` set to the receiver role. Inside another Django project: include `receiver.urls`.
   - gunicorn reads `tracker/gunicorn.conf.py`. It sets threaded workers (`gthread`), because the default `sync` worker can't keep connections alive. It also sets request-line and header limits, worker timeouts and no access log.
   - It keeps gunicorn's own start, stop and worker lines, and replaces every other line gunicorn writes with fixed text, since those can quote the request line, a header name or the client's address.
+  - In a container, pass `--bind 0.0.0.0:8000` and `--no-control-socket`, as `docker/receiver/Dockerfile` does. The config file sets no address, and gunicorn's admin socket is on by default though nothing uses it.
   - Each thread holds its own database connection, so workers × threads counts in the connection budget.
 - **Database role.** The receiver refuses to work as any role but `TRACKER_ROLE_RECEIVER`. The role is read with the statement timeout in each transaction, at no extra round trip. Under another role it answers 503 and logs `WrongRole`.
 - **When the database stops answering.** A database whose packets stop arriving, through a dead route, a failover or a dropped connection, gives 503 within the catcher's 10 seconds, not after the operating system's minutes.

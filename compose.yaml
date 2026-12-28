@@ -1,5 +1,5 @@
 # Local development. Postgres (step 3) and Redis for the receiver's rate limit (step 4).
-# The rest joins in step 5.
+# This is the development database. The end-to-end run (step 5) has its own stack: e2e/compose.yaml.
 services:
   postgres:
     image: postgres:18.7

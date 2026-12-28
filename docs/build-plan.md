@@ -4,7 +4,7 @@
 - Omni is building its own error tracker to replace Sentry. No BAA with Sentry; the existing connection was barely used.
 - Option 2: our own error catcher, receiver and database. No Sentry SDK or DSN.
 - Stack: Django, Celery + Redis, Postgres, ECS + Terraform. HTMX removed. Postgres not on RDS.
-- Protocol: HTTPS (HTTP/1.1, TLS 1.2+) with keep-alive. Chosen after a 100,000-report benchmark per protocol.
+- Protocol: HTTPS (HTTP/1.1, TLS 1.2+) with keep-alive. Chosen after a 100,000-report benchmark per protocol. In the local end-to-end run, the catcher uses HTTP only because the environment is `development` and the address is private. Staging and production refuse anything but HTTPS.
 - Alerts: email to one shared dev-team inbox. Content is only app, error type and a link.
 - Retention: audit log kept 6 years (HIPAA documentation rule). Error reports kept shorter; period TBD with compliance.
 - Release tags, commit linking and other outside connections come last.
@@ -50,7 +50,8 @@
 
 ## Step 5. Local end-to-end
 - Sample Django app with the catcher, plus receiver, Postgres and Redis, all in Docker Compose on WSL.
-- Testing: trigger real errors; confirm correct grouping and that no fake PHI reached the database.
+- Testing: trigger real errors; confirm correct grouping and that a scan finds none of the fixtures' fake PHI (known gaps left out) in the database, Redis or container logs.
+- How to run it, what it tests and what it doesn't: e2e/README.md.
 
 ## Step 6. Background jobs (Celery)
 - Hourly counts, retention cleanup, spike detection, alert rule checks.
@@ -72,10 +73,12 @@
 ## Step 9. Security and HIPAA review
 - TLS everywhere, network access limited to apps and receiver, encryption at rest, backups, retention confirmed.
 - Review with compliance owner.
+- Decide what to do about the apps' own CloudWatch logs, which can hold error text. This project doesn't cover them.
 - Testing: full fake-PHI test end to end (catcher, database, screens, emails) plus a written checklist kept as documentation.
 
 ## Step 10. Staging and pilot
 - Deploy to AWS (ECS, Terraform in cha-platform-infra).
+- Apply the settings step 5 found: docs/design/system-design.md, section 7.
 - Install catcher in the two pilot apps; remove their Sentry SDK.
 - Testing: trigger errors in staging; 1 to 2 week trial compared against CloudWatch.
 
