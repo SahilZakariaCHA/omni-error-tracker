@@ -399,3 +399,38 @@ def test_reports_abandoned_during_the_flush_are_counted_too(
     assert sender.flush(5)
     assert [r.args for r in caplog.records if r.msg == UNSENT] == [(lost,)]
     assert len(transport.sent) == 2
+
+
+def test_a_report_queued_behind_the_flush_is_counted(caplog: pytest.LogCaptureFixture) -> None:
+    """Another thread's, queued after flush() began. Nothing waits for it."""
+    late, held = [ITEM], threading.Event()
+
+    def encode(item: bytes) -> bytes:
+        if late:
+            wait_until(lambda: sender._state.queue.qsize() == 1)  # flush() has queued its marker
+            sender.submit(late.pop())
+        else:
+            assert held.wait(10)
+        return item
+
+    sender = make(FakeTransport(), encode=encode)
+    sender.submit(ITEM)
+    assert sender.flush(5)
+    assert [r.args for r in caplog.records] == [(1,)]
+    held.set()
+
+
+def test_a_flush_that_lost_nothing_does_not_silence_the_next(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transport = FakeTransport(Answer(401))
+    sender = make(transport)
+    sender.submit(ITEM)
+    wait_until(lambda: len(caplog.records) == 1)
+    assert sender.flush(5)
+    transport.gate.clear()
+    sender.submit(ITEM)
+    sender.submit(ITEM)
+    assert sender.flush(0.05) is False
+    assert [r.args for r in caplog.records] == [(300,), (2,)]
+    transport.gate.set()

@@ -53,8 +53,8 @@ class _State:
         # can't lose an update between threads. Only the sender thread changes `finished`.
         self.submitted = itertools.count()
         self.finished = 0
-        # Set when an answer, or the lack of one, ends the sending at shutdown.
-        self.abandoned = False
+        # How often `submitted` has been read, because each read adds 1 to it. Only flush() does.
+        self.reads = 0
         # Set once reports lost at shutdown have been counted. Nothing more is logged after that.
         self.gave_up = False
         self.last_status: int | None = None
@@ -122,12 +122,11 @@ class Sender:
         if state.thread is not None:
             done = threading.Event()
             state.queue.put(done)
-            if done.wait(timeout * _FLUSH_WAIT_SHARE):
-                if state.abandoned:
-                    self._warn_about_unsent(state)
-                return True
+            finished = done.wait(timeout * _FLUSH_WAIT_SHARE)
+        else:
+            finished = False
         self._warn_about_unsent(state)
-        return False
+        return finished
 
     def reset_after_fork(self) -> None:
         """Start clean in a forked child. The parent sends whatever was queued."""
@@ -226,7 +225,6 @@ class Sender:
 
     def _abandon_queue(self, state: _State) -> None:
         """Empty the queue at shutdown. Its reports stay unfinished, so flush() counts them."""
-        state.abandoned = True
         while True:
             try:
                 item = state.queue.get_nowait()
@@ -239,10 +237,11 @@ class Sender:
         """Log how many reports were queued or being sent and never finished. Once per process, and never raises."""
         if state.gave_up:
             return
-        state.gave_up = True
-        unsent = next(state.submitted) - state.finished
+        unsent = next(state.submitted) - state.reads - state.finished
+        state.reads += 1
         if not unsent:
             return
+        state.gave_up = True
         try:
             logger.warning("Omni error catcher: %d report(s) not sent before shutdown.", unsent)
         except Exception:  # noqa: BLE001, S110
