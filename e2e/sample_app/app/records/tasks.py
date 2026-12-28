@@ -1,6 +1,6 @@
 """Background work: a reminder that fails as its case says, the nightly import, which logs, two pairs
-of tasks that reach one failure, for the grouping tests, and two for the outage tests: one that
-succeeds, and one that is held before it fails."""
+of tasks that reach one failure, for the grouping tests, and three for the outage tests: one that
+succeeds, and two that are held before they fail."""
 
 from typing import Any
 
@@ -58,5 +58,10 @@ def fail_slowly() -> None:
     faults.fail_slowly()
 
 
+@shared_task
+def fail_slowly_elsewhere() -> None:
+    faults.fail_slowly_elsewhere()
+
+
 BY_NAME = {task.__name__: task for task in (nightly_sync, manual_sync, nightly_check, manual_check, succeed,
-                                            fail_slowly)}
+                                            fail_slowly, fail_slowly_elsewhere)}

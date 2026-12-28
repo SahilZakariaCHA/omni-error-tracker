@@ -21,6 +21,11 @@ def fail_slowly() -> None:
     raise ValueError("the held error's text")
 
 
+def fail_slowly_elsewhere() -> None:
+    time.sleep(HOLD_SECONDS)
+    raise ValueError("the other held error's text")
+
+
 def fail_while_paused() -> None:
     raise ValueError
 
@@ -43,5 +48,6 @@ BY_NAME: dict[str, Callable[[], None]] = {
     "type-error": lambda: fail(TypeError()),
     "value-error-elsewhere": lambda: fail_elsewhere(ValueError()),
     "slowly": fail_slowly,
+    "slowly-elsewhere": fail_slowly_elsewhere,
     "while-paused": fail_while_paused,
 }

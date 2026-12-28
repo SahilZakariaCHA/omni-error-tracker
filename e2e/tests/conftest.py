@@ -8,7 +8,7 @@ removed, everything it holds is also scanned for fake PHI.
 from collections.abc import Iterator
 
 import pytest
-from places import findings, read_then_stop_samples
+from places import findings, read_then_stop_samples, scan_then_recreate_samples
 from scan import Finding
 from stack import Stack
 
@@ -46,6 +46,16 @@ def stack() -> Iterator[Stack]:
         check_nothing_leaked(running)
     finally:
         running.finish()
+
+
+@pytest.fixture
+def new_samples(stack: Stack) -> Iterator[None]:
+    """New containers before the test, because an earlier warning would hide this one for 300 seconds,
+    and after it, so that its warnings are in no later test's log. The old logs are checked first."""
+    scan_then_recreate_samples(stack, {})
+    yield
+    check_logs(stack)
+    scan_then_recreate_samples(stack, {})
 
 
 @pytest.fixture(autouse=True)

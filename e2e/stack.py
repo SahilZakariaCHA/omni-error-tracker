@@ -56,12 +56,13 @@ ENVIRONMENT = "development"
 PROTOCOL = json.loads((CONTRACT / "protocol.json").read_text(encoding="utf-8"))
 ENDPOINT = "/api/errors/v1/events"
 CERTIFICATE_DAYS = "2"
-# Runs inside the receiver. Prints the process ID of the gunicorn worker (a child of the container's
-# first process) behind each open connection to Redis: 18EB is port 6379, and 01 means established.
-WORKERS_ON_REDIS = """
-import os
+# Runs inside a container. Prints the process ID of the worker (a child of the container's first
+# process) behind each open connection to a port on another host: 01 means established.
+WORKERS_CONNECTED_TO = """
+import os, sys
+port = ":%04X" % int(sys.argv[1])
 sockets = {"socket:[%s]" % line.split()[9] for line in open("/proc/net/tcp").readlines()[1:]
-           if line.split()[2].endswith(":18EB") and line.split()[3] == "01"}
+           if line.split()[2].endswith(port) and line.split()[3] == "01"}
 for pid in filter(str.isdigit, os.listdir("/proc")):
     try:
         if open("/proc/%s/stat" % pid).read().rpartition(")")[2].split()[1] != "1":
@@ -107,6 +108,15 @@ class StackError(RuntimeError):
 class Reply:
     status: int
     body: Any
+
+
+@dataclass(frozen=True)
+class Stopped:
+    """How Docker saw a container end. 137 is Docker's own kill, once `limit_seconds` have passed."""
+
+    exit_code: int
+    at: datetime
+    limit_seconds: int | None
 
 
 @dataclass(frozen=True)
@@ -175,21 +185,28 @@ class Stack:
         self.keys = json.loads((self.run_dir / "keys" / "keys.json").read_text(encoding="utf-8"))
         self.compose("up", "-d", "--no-build", "receiver")
         self._wait_until_ready("receiver", self._receiver_is_ready)
-        self._start_samples()
+        self.start_samples()
 
-    def _start_samples(self, *options: str) -> None:
+    def start_samples(self, *options: str) -> None:
         # --no-deps: they depend on nothing here, and must never restart the tracker side.
         self.compose("up", "-d", "--no-build", "--no-deps", *options, *SAMPLE_SERVICES)
         self._wait_until_ready("sample-web", self._sample_web_is_ready)
         self._wait_until_ready("sample-worker", self._sample_worker_is_ready)
 
     def stop_samples(self) -> None:
+        """Both at once, with Docker's usual SIGTERM and time limit."""
         self.compose("stop", *SAMPLE_SERVICES)
+
+    def how_it_stopped(self, service: str) -> Stopped:
+        [stopped] = [each.id for each in self.containers() if each.service == service and not each.running]
+        [detail] = json.loads(_run(["docker", "inspect", stopped], seconds=COMMAND_SECONDS))
+        return Stopped(detail["State"]["ExitCode"], datetime.fromisoformat(detail["State"]["FinishedAt"]),
+                       detail["Config"].get("StopTimeout"))
 
     def recreate_samples(self) -> None:
         """New containers with new logs, so no line declared for the old ones is expected any more.
         Only for places.scan_then_recreate_samples, which scans the old logs first."""
-        self._start_samples("--force-recreate")
+        self.start_samples("--force-recreate")
         for expected in self.expected_lines.values():
             expected.clear()
 
@@ -391,9 +408,13 @@ class Stack:
 
     def receiver_workers_on_redis(self) -> set[int]:
         """The receiver's worker processes that hold a connection to Redis, however many each holds."""
-        answer = self.execute("receiver", "python", "-c", WORKERS_ON_REDIS).split()
+        return self.workers_connected_to("receiver", 6379)
+
+    def workers_connected_to(self, service: str, port: int) -> set[int]:
+        """A service's worker processes that hold a connection to this port on another host."""
+        answer = self.execute(service, "python", "-c", WORKERS_CONNECTED_TO, str(port)).split()
         if not all(pid.isdigit() for pid in answer):
-            raise StackError("couldn't read which of the receiver's workers are connected to Redis")
+            raise StackError(f"couldn't read which of {service}'s workers are connected to port {port}")
         return {int(pid) for pid in answer}
 
     def processes(self, service: str) -> set[str]:

@@ -27,6 +27,8 @@ x-tracker-environment: &tracker-environment
 x-sample: &sample
   image: omni-error-tracker-e2e-sample
   pull_policy: never
+  # Docker's default, stated because test_stopping.py measures against it. After this Docker kills the app.
+  stop_grace_period: 10s
   environment:
     DJANGO_SETTINGS_MODULE: sample_site.settings
     SAMPLE_SECRET_KEY: ${E2E_SAMPLE_SECRET_KEY:?}

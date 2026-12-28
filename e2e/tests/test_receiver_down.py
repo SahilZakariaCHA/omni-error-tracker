@@ -6,17 +6,14 @@ report it can't deliver while the rest of the round is timed.
 
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from statistics import median
 
 import pytest
 from log_checks import SAMPLE_APP, app_reports, parse, sample_lines
-from places import scan_then_recreate_samples
 from sample import Answer, events_after, last_event_id, visit
 from stack import SAMPLE_SERVICES, Stack
-
-from conftest import check_logs
 
 Address = tuple[str, int]
 LIMIT_SECONDS = 1.0
@@ -159,16 +156,6 @@ def wait_for(is_so: Callable[[], bool], seconds: float) -> None:
     deadline = time.monotonic() + seconds
     while not is_so() and time.monotonic() < deadline:
         time.sleep(0.2)
-
-
-@pytest.fixture
-def new_samples(stack: Stack) -> Iterator[None]:
-    """New containers before the test, because an earlier warning would hide this one for 300 seconds,
-    and after it, so that its warnings are in no later test's log. The old logs are checked first."""
-    scan_then_recreate_samples(stack, {})
-    yield
-    check_logs(stack)
-    scan_then_recreate_samples(stack, {})
 
 
 def test_both_apps_carry_on_while_the_receiver_is_stopped(stack: Stack, new_samples: None) -> None:
