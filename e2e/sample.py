@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import psycopg
-from log_checks import SAMPLE_APP
+from log_checks import SAMPLE_APP, app_reports, parse
 from scan import FIXTURES
 from stack import REQUEST_SECONDS, Stack
 
@@ -105,6 +105,14 @@ def reaches(stack: Stack, source: str, host: str, port: int) -> bool:
     if answer not in ("reachable", "unreachable"):
         raise ValueError("the probe gave no answer")
     return answer == "reachable"
+
+
+def requests_logged(stack: Stack) -> int:
+    """How many requests from the sample app the receiver has logged, whatever it answered.
+
+    The receiver stores a repeated report once, so only this shows that one was sent twice.
+    """
+    return len(app_reports(parse(stack.log("receiver", "--timestamps")), SAMPLE_APP))
 
 
 def last_event_id(stack: Stack) -> int:

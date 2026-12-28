@@ -14,6 +14,7 @@ from sample import (
     Event,
     events_after,
     last_event_id,
+    requests_logged,
     send,
 )
 from scan import Value, find
@@ -48,9 +49,10 @@ app.Worker(quiet=True, pool="prefork", concurrency=1, queues=["planted"], hostna
 
 def run_task(stack: Stack, name: str) -> Event:
     """Has sample-web queue the case's task, and returns the one event that arrives."""
-    before = last_event_id(stack)
+    before, requests = last_event_id(stack), requests_logged(stack)
     assert send(stack, name, page=QUEUE_ROUTE) == 200
     [event] = events_after(stack, before, expected=1)
+    assert requests_logged(stack) == requests + 1
     return event
 
 

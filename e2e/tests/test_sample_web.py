@@ -4,8 +4,15 @@ import json
 from dataclasses import asdict
 
 import pytest
-from log_checks import SAMPLE_APP
-from sample import LOGGING_ROUTE, WEB_CASES, events_after, last_event_id, reaches, send
+from sample import (
+    LOGGING_ROUTE,
+    WEB_CASES,
+    events_after,
+    last_event_id,
+    reaches,
+    requests_logged,
+    send,
+)
 from scan import Value, find
 from stack import Stack
 
@@ -26,10 +33,6 @@ except ValueError:
 """
 
 
-def sample_app_reports(stack: Stack) -> int:
-    return sum(f" app={SAMPLE_APP} " in line for line in stack.log("receiver").splitlines())
-
-
 def log_through(stack: Stack, logger: str) -> str:
     """What the app's own logging setup prints for one logged exception."""
     script = LOG_THROUGH.format(logger=logger, message=MESSAGE, exception=TRACEBACK_TEXT)
@@ -45,12 +48,13 @@ def test_every_web_and_logging_case_is_covered() -> None:
 def test_an_error_arrives_once_without_its_fake_phi(stack: Stack, name: str) -> None:
     simulate, expect = WEB_CASES[name]["simulate"], WEB_CASES[name]["expect"]
     logged = "log" in simulate
-    before = last_event_id(stack)
+    before, requests = last_event_id(stack), requests_logged(stack)
 
     # The view answers 400 instead if the request didn't bring everything the case holds.
     assert send(stack, name) == (200 if logged else 500)
 
     [event] = events_after(stack, before, expected=1)
+    assert requests_logged(stack) == requests + 1
     # The fixture's null describes an error logged outside a request. Here a view logs it.
     route = LOGGING_ROUTE if logged else expect["route"]
     crash_file = expect["file"] if "file" in expect else expect["frames"][0]["file"]
@@ -68,12 +72,12 @@ def test_the_app_refuses_a_case_that_arrives_incomplete(stack: Stack, part: str)
 
 
 def test_an_error_logged_without_an_exception_sends_nothing(stack: Stack) -> None:
-    before, reports = last_event_id(stack), sample_app_reports(stack)
+    before, reports = last_event_id(stack), requests_logged(stack)
 
     assert send(stack, LOGGED_WITHOUT_EXCEPTION) == 200
 
     assert events_after(stack, before, expected=0) == []
-    assert sample_app_reports(stack) == reports
+    assert requests_logged(stack) == reports
     assert "ERROR records.imports -" in stack.log("sample-web")  # it was logged
 
 
