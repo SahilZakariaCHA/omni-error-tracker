@@ -1,11 +1,19 @@
 """The readers behind the clean scan refuse to read too little. No Docker: each is given its parts."""
 
+import subprocess
+import sys
 from collections.abc import Callable
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from places import read_redis, require_all_containers
+from places import (
+    LIST_FILES,
+    read_files,
+    read_redis,
+    require_all_containers,
+)
 from stack import StackError
 
 LOGS = {("receiver", "a1"): "line", ("migrate", "b2"): "line", ("keys", "c3"): ""}
@@ -83,3 +91,45 @@ def test_a_key_that_expires_while_reading_starts_the_read_again() -> None:
 def test_a_value_of_a_type_the_scan_cant_read_fails() -> None:
     with pytest.raises(StackError, match="stream"):
         read(Store({b"events": ["entry"]}))
+
+
+def listed(*folders: Path) -> str:
+    """What the script that runs inside a container prints, run here on folders of this test's own."""
+    done = subprocess.run([sys.executable, "-c", LIST_FILES, *map(str, folders)], capture_output=True, text=True,
+                          check=False)
+    return done.stdout + done.stderr
+
+
+def files(answer: str) -> dict[str, str]:
+    return read_files(SimpleNamespace(execute=lambda *_: answer), services=("receiver",))
+
+
+def test_every_files_name_and_content_are_read(tmp_path: Path) -> None:
+    (tmp_path / "deep" / "er").mkdir(parents=True)
+    (tmp_path / "deep" / "er" / "report.json").write_text("first", encoding="utf-8")
+    (tmp_path / ".hidden").write_bytes(b"second \xff")
+    (tmp_path / "link").symlink_to("third")
+
+    read = files(listed(tmp_path))
+
+    text = "\n".join(read.values())
+    assert all(part in text for part in ("er/report.json", "first", ".hidden", "second \\xff", "link", "third"))
+    assert not any("report" in place or "hidden" in place for place in read)  # a file's name could be a leak
+    assert all(place.startswith("receiver ") for place in read)
+
+
+def test_empty_folders_give_no_files(tmp_path: Path) -> None:
+    assert files(listed(tmp_path)) == {}
+
+
+def test_a_folder_that_isnt_there_is_an_error_not_a_pass(tmp_path: Path) -> None:
+    with pytest.raises(StackError, match="receiver"):
+        files(listed(tmp_path, tmp_path / "missing"))
+
+
+def test_an_unreadable_file_is_an_error_not_a_pass(tmp_path: Path) -> None:
+    (tmp_path / "private").write_text("text", encoding="utf-8")
+    (tmp_path / "private").chmod(0)
+
+    with pytest.raises(StackError, match="receiver"):
+        files(listed(tmp_path))

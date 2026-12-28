@@ -4,14 +4,15 @@ Each reader proves that it read everything it should: it compares what it read w
 separate list, and raises if anything is missing. A scan of too little must never pass as clean.
 """
 
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import psycopg
 import redis
 from psycopg import sql
 from scan import Finding, Value, fake_phi, find, secret
-from stack import Stack, StackError
+from stack import SAMPLE_SERVICES, Stack, StackError
 
 # Services that finish their work and exit. Two of them print nothing when all is well.
 SILENT_SERVICES = frozenset({"certificates", "keys"})
@@ -20,6 +21,32 @@ SYSTEM_SCHEMAS = ["pg_catalog", "information_schema", "pg_toast"]
 KEYS_TABLE = "public.app_keys"
 # A bucket may expire between listing Redis's keys and reading them, so the read starts again.
 REDIS_ATTEMPTS = 5
+# The only folders these containers can write to: their images are read-only.
+FILE_SERVICES = ("receiver", *SAMPLE_SERVICES)
+WRITABLE_FOLDERS = ("/tmp", "/dev/shm")
+# Runs inside a container. Prints each file's path and content, and a link's target. Any folder or
+# file it can't read is an error, and so is a pipe or socket, whose content it couldn't show.
+LIST_FILES = """
+import json, os, stat, sys
+def refuse(error):
+    raise error
+found = []
+for root in sys.argv[1:]:
+    for folder, folders, files in os.walk(root, onerror=refuse):
+        for name in folders + files:
+            path = os.path.join(folder, name)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISLNK(mode):
+                content = os.readlink(path)
+            elif stat.S_ISDIR(mode):
+                content = ""
+            elif stat.S_ISREG(mode):
+                content = open(path, "rb").read().decode("utf-8", "backslashreplace")
+            else:
+                raise OSError("not a file, folder or link")
+            found.append([path, content])
+print(json.dumps(found))
+"""
 
 
 @dataclass(frozen=True)
@@ -32,6 +59,7 @@ class Everything:
     # By service and container ID, since one service can have more than one container.
     containers: Mapping[str, str] = field(repr=False)
     redis: Mapping[str, str] = field(repr=False)
+    files: Mapping[str, str] = field(repr=False)
 
     def places(self) -> dict[str, str]:
         """Every place with its text, named so that a finding says where to look."""
@@ -39,14 +67,16 @@ class Everything:
                    for column, text in columns.items()},
                 **{f"container {name}": log for name, log in self.containers.items()},
                 **{f"Redis key #{number}": f"{key}\n{value}"
-                   for number, (key, value) in enumerate(self.redis.items(), start=1)}}
+                   for number, (key, value) in enumerate(self.redis.items(), start=1)},
+                **self.files}
 
 
 def read_everything(stack: Stack) -> Everything:
     """Redis first: its buckets expire 11 seconds after the report sent just before this."""
     store = read_redis(stack)
     tables, rows = read_tables(stack)
-    return Everything(tables=tables, rows=rows, containers=read_containers(stack), redis=store)
+    return Everything(tables=tables, rows=rows, containers=read_containers(stack), redis=store,
+                      files=read_files(stack))
 
 
 def key_hashes(everything: Everything) -> list[Value]:
@@ -122,6 +152,21 @@ def require_all_containers(logs: Mapping[tuple[str, str], str], *, ids: set[str]
     if silent := sorted(service for (service, _), log in logs.items()
                         if service not in SILENT_SERVICES and not log.strip()):
         raise StackError(f"containers with an empty log: {silent}")
+
+
+def read_files(stack: Stack, services: Sequence[str] = FILE_SERVICES) -> dict[str, str]:
+    """Everything in the folders the receiver and sample apps can write to. Numbered, because a
+    file's name could be a leak too: it is in the text."""
+    read = {}
+    for service in services:
+        answer = stack.execute(service, "python", "-c", LIST_FILES, *WRITABLE_FOLDERS)
+        try:
+            found = json.loads(answer)
+        except ValueError:
+            raise StackError(f"couldn't read every file in {service}") from None
+        read |= {f"{service} file #{number}": f"{path}\n{content}"
+                 for number, (path, content) in enumerate(found, start=1)}
+    return read
 
 
 def read_redis(stack: Stack) -> dict[str, str]:
