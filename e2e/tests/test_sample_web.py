@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 import pytest
 from log_checks import SAMPLE_APP
-from sample import LOGGING_ROUTE, WEB_CASES, events_after, last_event_id, send
+from sample import LOGGING_ROUTE, WEB_CASES, events_after, last_event_id, reaches, send
 from scan import Value, find
 from stack import Stack
 
@@ -24,15 +24,6 @@ try:
 except ValueError:
     logging.getLogger("{logger}").exception("%s", "{message}")
 """
-PROBE = """
-import socket, sys
-try:
-    socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2).close()
-except OSError:
-    print("unreachable")
-else:
-    print("reachable")
-"""
 
 
 def sample_app_reports(stack: Stack) -> int:
@@ -43,12 +34,6 @@ def log_through(stack: Stack, logger: str) -> str:
     """What the app's own logging setup prints for one logged exception."""
     script = LOG_THROUGH.format(logger=logger, message=MESSAGE, exception=TRACEBACK_TEXT)
     return stack.execute("sample-web", "python", "-c", script)
-
-
-def reaches(stack: Stack, host: str, port: int) -> bool:
-    answer = stack.execute("sample-web", "python", "-c", PROBE, host, str(port)).strip()
-    assert answer in ("reachable", "unreachable")
-    return answer == "reachable"
 
 
 def test_every_web_and_logging_case_is_covered() -> None:
@@ -131,11 +116,12 @@ def test_the_catcher_started_without_a_warning(stack: Stack) -> None:
     assert "omni_error_catcher" not in stack.log("sample-web")
 
 
-def test_the_sample_app_cant_reach_postgres_or_the_trackers_redis(stack: Stack) -> None:
-    assert reaches(stack, "receiver", 8000)  # so the probe itself works
+@pytest.mark.parametrize("source", ["sample-web", "sample-worker"])
+def test_the_sample_app_cant_reach_postgres_or_the_trackers_redis(stack: Stack, source: str) -> None:
+    assert reaches(stack, source, "receiver", 8000)  # so the probe itself works
 
     for service, port in (("postgres", 5432), ("redis", 6379)):
         [container] = [container for container in stack.containers() if container.service == service]
         assert container.addresses
         for host in (service, *container.addresses):
-            assert not reaches(stack, host, port)
+            assert not reaches(stack, source, host, port)

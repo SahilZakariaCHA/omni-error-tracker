@@ -120,7 +120,7 @@ def test_ports_are_published_on_loopback_only(stack: Stack) -> None:
     assert published == {(service, "127.0.0.1") for service in ("receiver", "postgres", "redis", "sample-web")}
 
 
-@pytest.mark.parametrize("service", ["receiver", "sample-web"])
+@pytest.mark.parametrize("service", ["receiver", "sample-web", "sample-worker"])
 def test_the_apps_run_without_root_or_a_writable_image(stack: Stack, service: str) -> None:
     [container] = [container for container in stack.containers() if container.service == service]
 

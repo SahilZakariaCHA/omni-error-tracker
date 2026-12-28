@@ -13,7 +13,8 @@ PLANTED = "000-98-1234"
 def test_one_off_containers_logs_are_read_too(stack: Stack) -> None:
     logs = stack.container_logs()
 
-    assert {*SETUP_STEPS, "certificates", "receiver", "postgres", "redis", "sample-web"} == logs.keys()
+    assert {*SETUP_STEPS, "certificates", "receiver", "postgres", "redis", "broker", "sample-web",
+            "sample-worker"} == logs.keys()
     assert "Applying errors.0001" in logs["migrate"]
 
 
