@@ -6,10 +6,12 @@ compression or any other encoding. A finding names the place and the value's lab
 value or the text around it.
 """
 
+import calendar
 import json
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -27,6 +29,7 @@ PHONE_PARTS = [3, 3, 4]
 URL_DECODES = 2
 # Up to three characters between a value's parts, as in "(202) 555-0147". Never a line break.
 SEPARATOR = r"(?:[^\w\n]|_){0,3}"
+ISO_DATE = re.compile(r"(?<!\d)(\d{4})[-/](\d\d)[-/](\d\d)(?!\d)")
 PARTS = re.compile(r"[^\W_]+")
 JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
@@ -38,12 +41,17 @@ class Value:
     label: str
     text: str = field(repr=False)
     exact: bool = False
+    # An ISO date that is also found in other formats.
+    is_date: bool = False
     pattern: re.Pattern[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not PARTS.search(self.text):
             raise ValueError(f"{self.label}: nothing to look for")
-        pattern = re.compile(re.escape(self.text)) if self.exact else _flexible(self.text)
+        if self.is_date:
+            pattern = _any_date_format(date.fromisoformat(self.text))
+        else:
+            pattern = re.compile(re.escape(self.text)) if self.exact else _flexible(self.text)
         object.__setattr__(self, "pattern", pattern)
 
 
@@ -56,6 +64,11 @@ class Finding:
 def secret(label: str, text: str) -> Value:
     """A key or password: matched as it is, case included."""
     return Value(label, text, exact=True)
+
+
+def date_value(label: str, day: date) -> Value:
+    """A birth date, found in any common format."""
+    return Value(label, day.isoformat(), is_date=True)
 
 
 def find(values: Iterable[Value], places: Mapping[str, str]) -> list[Finding]:
@@ -84,7 +97,10 @@ def fake_phi(may_be_stored: Iterable[str] = ()) -> list[Value]:
     texts: dict[str, str] = {}
     for label, text in [*_catcher_strings(), *_receiver_strings(may_be_stored)]:
         texts.setdefault(text, label)
-    return [Value(label, text) for text, label in texts.items()]
+    dates = {date(*map(int, match.groups())): label for text, label in reversed(texts.items())
+             for match in ISO_DATE.finditer(text)}
+    return [*(Value(label, text) for text, label in texts.items()),
+            *(date_value(f"{label}, as a date", day) for day, label in dates.items())]
 
 
 def _flexible(text: str) -> re.Pattern[str]:
@@ -98,6 +114,27 @@ def _flexible(text: str) -> re.Pattern[str]:
         before += "1?"  # a country code right before a phone number, as in "+12025550147"
     after = r"(?!\d)" if text[-1].isdigit() else ""
     return re.compile(before + pattern + after, re.IGNORECASE)
+
+
+def _any_date_format(day: date) -> re.Pattern[str]:
+    """Year, month or day first, with or without leading zeros, or with the month's name.
+
+    Numbers need the same separator twice, or none and all their zeros, and never a colon, so that a
+    time next to some other number isn't taken for a date. A two-digit year counts only after "/"
+    or, with a month's name, "/" or "-".
+    """
+    year, short_year, d, m = str(day.year), f"{day.year % 100:02}", f"0?{day.day}", f"0?{day.month}"
+    names = f"(?:{calendar.month_name[day.month]}|{calendar.month_abbr[day.month]})"
+    nth, gap = f"{d}(?:st|nd|rd|th)?", r"(?:[^\w\n:]|_){1,3}"
+    clock = r"(?:\d\d:\d\d(?::\d\d)?(?:\.\d+)? )?"
+    numbers = [f"{year}(?P<a>[-/._]|, ?){m}(?P=a){d}", f"{m}(?P<b>[-/._]){d}(?P=b){year}",
+               f"{d}(?P<c>[-/._]){m}(?P=c){year}", f"{m}/{d}/{short_year}", f"{d}/{m}/{short_year}",
+               f"{day:%Y%m%d}", f"{day:%m%d%Y}", f"{day:%d%m%Y}"]
+    named = [f"{nth}(?:{gap}(?:of )?)?{names}(?:{gap})?{year}", f"{nth}[-/]{names}[-/]{short_year}",
+             f"{year}{gap}{names}{gap}{nth}"]
+    # A letter may come before a number, as in "dob01/01/1980", but not before a month's name.
+    return re.compile(rf"(?:(?<!\d)(?<!\d[-/._])(?:{'|'.join([*numbers, *named])})"
+                      rf"|(?<![a-z]){names}{gap}{nth}{gap}{clock}{year})(?!\d)", re.IGNORECASE)
 
 
 def _readings(text: str) -> list[str]:

@@ -1,10 +1,19 @@
 """The scan's text matching. No Docker: each test gives the scan a piece of text."""
 
 import json
+from datetime import date
 from urllib.parse import quote
 
 import pytest
-from scan import FIXTURES, GENERIC_FIELD_NAMES, Value, fake_phi, find, secret
+from scan import (
+    FIXTURES,
+    GENERIC_FIELD_NAMES,
+    Value,
+    date_value,
+    fake_phi,
+    find,
+    secret,
+)
 
 SSN = "000-12-3456"
 NAME = "Jane Testpatient"
@@ -86,6 +95,38 @@ def test_a_url_holding_a_record_number_is_found_without_its_outer_slashes() -> N
 
     for text in (route, route.rstrip("/"), route.strip("/")):
         assert labels(f"x {text} x")
+
+
+@pytest.mark.parametrize("text", [
+    "01/01/1980", "1/1/1980", "01-01-1980", "1.1.1980", "01_01_1980", "01011980", "01/01/80", "01%2F01%2F1980",
+    "1980-1-1", "19800101", "datetime.date(1980, 1, 1)", "datetime.datetime(1980, 1, 1, 0, 0)",
+    "January 1, 1980", "JANUARY 01 1980", "Jan. 1st, 1980", "Jan 1 1980", "January_1_1980",
+    "1 January 1980", "1st of January 1980", "01-Jan-1980", "01JAN1980", "1-Jan-80", "1980-Jan-01",
+    "Tue Jan  1 00:00:00 1980",
+])
+def test_finds_the_fixtures_birth_date_in_every_common_form(text: str) -> None:
+    assert labels(f"dob={text}, seen")
+
+
+@pytest.mark.parametrize("text", [
+    "2026-01-01T00:00:00.123456+00:00", "[2026-01-01 00:00:00 +0000] [1980]", "2026-01-01 1980 bytes",
+    "2026-12-28 17:01:01 1980 bytes", "[01/Jan/2026:19:80:01 +0000]", "Thu Jan  1 19:08:00 2026",
+    "Jan  1 2026 19:08:00", "01 Jan 2026 00:00:00.1980", "1:M 01 Jan 2026 01:01:19.801 * Ready",
+    "01/02/1980", "11/01/1980", "01/11/1980", "01/01/19801", "2 January 1980", "11 January 1980", "January 1980",
+    "port 1980", "10.1.1.1980",
+])
+def test_an_ordinary_timestamp_or_another_date_is_not_the_birth_date(text: str) -> None:
+    assert not labels(f"at {text} end")
+
+
+def test_day_first_and_month_first_are_both_tried() -> None:
+    """The fixtures' own date reads the same both ways, so it can't show this."""
+    born = [date_value("born", date(1975, 3, 14))]
+
+    for text in ("03/14/1975", "14/03/1975", "3/14/75", "14.3.1975", "March 14th, 1975", "14 Mar 1975", "14031975"):
+        assert labels(text, born), text
+    for text in ("03/15/1975", "1975-14-03", "04/14/1975"):
+        assert not labels(text, born), text
 
 
 def test_slashes_at_the_ends_of_a_value_count() -> None:
