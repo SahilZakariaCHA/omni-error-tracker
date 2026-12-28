@@ -54,7 +54,7 @@ So this run says nothing about the catcher's TLS. The catcher's own suite tests 
   - files in `/tmp` and `/dev/shm` in the receiver and sample containers.
 - **The scan can fail.** 20 planted values, each its own, are found in the places they were put: two table columns, Redis, the logs of the six long-running containers, temp files and a stored report. All but one look like an SSN; other forms are tested on text alone, in `tests/test_scan.py`.
 - **Outages.** With the receiver stopped, and with it paused for about 10 seconds, pages and tasks of both apps took under 1 second each, and their medians were at most 0.25 seconds above normal. New errors were stored afterwards without restarting the apps.
-- **Stopping.** With the receiver paused and reports waiting, both apps exited with code 0 inside Docker's 10-second limit, and no report was stored twice. In the runs so far on a quiet machine, the web app took about 3 seconds and the worker 4 to 5. In those runs, 2 of the 5 errors raised in each app were stored, 3 were lost, and neither app logged the loss. The test prints these figures but doesn't require them.
+- **Stopping.** With the receiver paused and reports waiting, both apps exited with code 0 inside Docker's 10-second limit, and no report was stored twice. In the runs so far on a quiet machine, the web app took about 3 seconds and the worker 4 to 5. In those runs, 2 of the 5 errors raised in each app were stored, and 3 were lost. The test prints those two figures but doesn't require them. It does require that both processes of each app log how many reports they couldn't send, and that the counts add up to all 5. They count the 2 that were being sent, which arrived after all.
 
 ## What it doesn't test
 
@@ -94,4 +94,4 @@ A clean scan means that these fake values weren't found in these places on this 
 - The timings come from a handful of requests and tasks in each round (1 to 6 of each kind), not from load.
 - Memory, thread and connection leaks during a long outage aren't measured. Watch for them in the pilot.
 - A refused connection and a full queue of 100 reports are tested in the catcher's own suite, not here.
-- The stopping test shows that every process has a report on its way when the apps are stopped, but not how many more are queued. "Lost" means the errors raised less the reports stored.
+- The stopping test shows that every process has a report on its way when the apps are stopped, and the processes' own warnings give the number not sent. "Lost" means the errors raised less the reports stored.

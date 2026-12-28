@@ -1,7 +1,8 @@
 """Both sample apps stop cleanly while the receiver is paused and reports are waiting (step 5, phase 6b).
 
-The catcher gives its waiting reports 2 seconds at shutdown, so some may be lost, and that may not be
-logged. What must hold is that the apps stop in time and that no report is stored twice.
+The catcher gives its waiting reports 2 seconds at shutdown, so some may be lost. What must hold is that
+the apps stop in time, that every process logs how many reports it couldn't send, and that none is
+stored twice.
 """
 
 import re
@@ -27,13 +28,13 @@ RAISED = {"sample-web": {(None, *error) for error in PAGES.values()},
           "sample-worker": {(f"records.tasks.{task}",) for task in TASKS}}
 FAILED_TASK = "ERROR celery.app.trace ValueError"
 # Copied from the catcher's README and source, not imported, so a change to the text is noticed.
-DROPPED = re.compile(r"WARNING omni_error_catcher Omni error catcher dropped ([1-9]\d*) report\(s\)\."
-                     r" Last answer from the receiver: none\.")
+NOT_SENT = re.compile(r"WARNING omni_error_catcher Omni error catcher: ([1-9]\d*) report\(s\) not sent"
+                      r" before shutdown\.")
 # Celery prints this itself, not through a logger, when it is told to stop.
 WARM_SHUTDOWN = "worker: Warm shutdown (MainProcess)"
 # The line that shows each app was told to stop, so the lines read from then on really hold the stop.
 TOLD_TO_STOP = {"sample-web": "[INFO] Handling signal: term", "sample-worker": WARM_SHUTDOWN}
-# All that may be logged while stopping, besides DROPPED. The check after every test lets through a
+# All that may be logged while stopping, besides NOT_SENT. The check after every test lets through a
 # warning or error of the app's own, which would be a fault here.
 STOPPING = re.compile(r"|\[INFO\] .*|INFO [\w.]+ -|" + re.escape(WARM_SHUTDOWN))
 
@@ -73,7 +74,7 @@ def every_process_is_waiting(stack: Stack) -> None:
 def unexpected(logged: list[str]) -> list[int]:
     """The numbers of the lines, because the text could be a leak."""
     return [number for number, line in enumerate(logged, start=1)
-            if not (STOPPING.fullmatch(line) or DROPPED.fullmatch(line))]
+            if not (STOPPING.fullmatch(line) or NOT_SENT.fullmatch(line))]
 
 
 def stopped_cleanly(stopped: dict[str, Stopped], asked: datetime) -> None:
@@ -94,12 +95,12 @@ def stored_errors(events: list[Event]) -> dict[str, Counter[tuple[str | None, ..
             "sample-worker": Counter((event.task,) for event in events if event.task is not None)}
 
 
-def allow_drop_warnings(stack: Stack, service: str, logged: list[str]) -> int:
-    """A warning is allowed, not required. Any other catcher line fails the check after the test."""
-    dropped = [match for line in logged if (match := DROPPED.fullmatch(line))]
-    for match in dropped:
+def not_sent(stack: Stack, service: str, logged: list[str]) -> list[int]:
+    """How many reports each process says it couldn't send."""
+    lines = [match for line in logged if (match := NOT_SENT.fullmatch(line))]
+    for match in lines:
         stack.expect_line(service, match[0])
-    return sum(int(match[1]) for match in dropped)
+    return [int(match[1]) for match in lines]
 
 
 def test_both_apps_stop_in_time_with_reports_waiting_and_none_is_stored_twice(
@@ -124,19 +125,25 @@ def test_both_apps_stop_in_time_with_reports_waiting_and_none_is_stored_twice(
     stored = stored_errors(events_after(stack, before, expected=0))
 
     stack.expect_line("sample-worker", WARM_SHUTDOWN)
+    counted = {service: not_sent(stack, service, logged[service]) for service in SAMPLE_SERVICES}
     for service in SAMPLE_SERVICES:
-        dropped = allow_drop_warnings(stack, service, logged[service])
-        show(service, stopped[service], asked, stored[service], dropped)
+        show(service, stopped[service], asked, stored[service], counted[service])
     print(f"STOP | paused for {(pause.ended - pause.began).total_seconds():.1f} s")
     assert [report for report in answered if began <= report.at <= pause.ended] == []
     for service in SAMPLE_SERVICES:
         assert logged[service].count(TOLD_TO_STOP[service]) == 1
         assert unexpected(logged[service]) == [], f"lines {service} logged while stopping"
+        # Each process speaks for itself. None was answered, so together they count every error raised.
+        assert len(counted[service]) == PROCESSES
+        assert sum(counted[service]) == len(RAISED[service])
         assert stored[service] <= Counter(RAISED[service])
     assert requests_logged(stack) == sent, "a report was sent again after the restart"
 
 
-def show(service: str, how: Stopped, asked: datetime, stored: Counter[tuple[str | None, ...]], dropped: int) -> None:
-    raised = len(RAISED[service])  # nothing outside the app shows how many its catcher had queued
-    print(f"STOP | {service} | exit code {how.exit_code} | {(how.at - asked).total_seconds():.1f} s"
-          f" | raised {raised} | stored {stored.total()} | lost {raised - stored.total()} | logged as dropped {dropped}")
+def show(service: str, how: Stopped, asked: datetime, stored: Counter[tuple[str | None, ...]],
+         counted: list[int]) -> None:
+    """A report being sent when the app stops may still arrive, so what is stored and what the app
+    counted as not sent can add up to more than was raised."""
+    raised = len(RAISED[service])
+    print(f"STOP | {service} | exit code {how.exit_code} | {(how.at - asked).total_seconds():.1f} s | raised {raised}"
+          f" | stored {stored.total()} | lost {raised - stored.total()} | logged as not sent {counted}")

@@ -3,6 +3,7 @@
 The app's threads only ever call has_room() and submit(). Neither waits for anything.
 """
 
+import itertools
 import logging
 import os
 import queue
@@ -19,6 +20,8 @@ from .transport import Answer
 
 QUEUE_LIMIT = 100
 DROP_WARNING_SECONDS = 300.0
+# The part of the shutdown limit spent waiting. The rest is for the warning that time ran out.
+_FLUSH_WAIT_SHARE = 0.95
 _BACKOFF_SECONDS = (1.0, 4.0)
 _MAX_ATTEMPTS: int = PROTOCOL["catcher"]["max_attempts"]
 _PAUSE_SECONDS: int = PROTOCOL["catcher"]["pause_after_401_seconds"]
@@ -46,6 +49,14 @@ class _State:
         self.closing = threading.Event()
         # Several threads add to this without a lock, so it can be slightly low.
         self.dropped = 0
+        # Reports queued, and reports the thread is done with, sent or dropped. next() on a count
+        # can't lose an update between threads. Only the sender thread changes `finished`.
+        self.submitted = itertools.count()
+        self.finished = 0
+        # Set when an answer, or the lack of one, ends the sending at shutdown.
+        self.abandoned = False
+        # Set once reports lost at shutdown have been counted. Nothing more is logged after that.
+        self.gave_up = False
         self.last_status: int | None = None
         self.last_warning: float | None = None
 
@@ -83,6 +94,7 @@ class Sender:
         if not self.has_room():
             return False
         state = self._current_state()
+        next(state.submitted)
         state.queue.put(item)
         self._ensure_thread(state)
         return True
@@ -100,17 +112,22 @@ class Sender:
 
         This is final: from then on, failed reports are dropped instead of retried, and a
         pause or Retry-After ends the sending. Call it only when the process is exiting.
+        If time runs out, or sending ends early, one warning says how many weren't sent.
         """
         state = self._current_state()
         state.closing.set()
         if state.thread is None and state.queue.empty():
             return True
         self._ensure_thread(state)
-        if state.thread is None:
-            return False
-        done = threading.Event()
-        state.queue.put(done)
-        return done.wait(timeout)
+        if state.thread is not None:
+            done = threading.Event()
+            state.queue.put(done)
+            if done.wait(timeout * _FLUSH_WAIT_SHARE):
+                if state.abandoned:
+                    self._warn_about_unsent(state)
+                return True
+        self._warn_about_unsent(state)
+        return False
 
     def reset_after_fork(self) -> None:
         """Start clean in a forked child. The parent sends whatever was queued."""
@@ -157,9 +174,11 @@ class Sender:
                 transport = transport or self._new_transport()
                 if not self._deliver(state, transport, item):
                     self._abandon_queue(state)
+                    continue
             except Exception:  # noqa: BLE001
                 # Not logged: the text could hold anything. It shows up in the dropped count.
                 state.dropped += 1
+            state.finished += 1
             try:
                 self._warn_about_drops(state)
             except Exception:  # noqa: BLE001, S110
@@ -181,8 +200,8 @@ class Sender:
             delay = self._delay_after(answer, attempt, is_last)
             retry = _is_retryable(answer) and not is_last
             if delay and self._wait(state.closing, delay):
-                # A refused key has had its own warning.
-                state.dropped += answer.status != 401
+                # A refused key has had its own warning. Any other report counts as not sent.
+                state.finished += answer.status == 401
                 return False
             if not retry:
                 break
@@ -206,6 +225,8 @@ class Sender:
         return _BACKOFF_SECONDS[attempt] * self._jitter()
 
     def _abandon_queue(self, state: _State) -> None:
+        """Empty the queue at shutdown. Its reports stay unfinished, so flush() counts them."""
+        state.abandoned = True
         while True:
             try:
                 item = state.queue.get_nowait()
@@ -213,15 +234,27 @@ class Sender:
                 return
             if isinstance(item, threading.Event):
                 item.set()
-            else:
-                state.dropped += 1
+
+    def _warn_about_unsent(self, state: _State) -> None:
+        """Log how many reports were queued or being sent and never finished. Once per process, and never raises."""
+        if state.gave_up:
+            return
+        state.gave_up = True
+        unsent = next(state.submitted) - state.finished
+        if not unsent:
+            return
+        try:
+            logger.warning("Omni error catcher: %d report(s) not sent before shutdown.", unsent)
+        except Exception:  # noqa: BLE001, S110
+            # Logging may be closed by now, or broken. The process must still exit normally.
+            pass
 
     def _warn_about_drops(self, state: _State) -> None:
         now = self._clock()
         recently = (
             state.last_warning is not None and now - state.last_warning < DROP_WARNING_SECONDS
         )
-        if not state.dropped or recently:
+        if not state.dropped or recently or state.gave_up:
             return
         dropped, state.dropped, state.last_warning = state.dropped, 0, now
         logger.warning(
