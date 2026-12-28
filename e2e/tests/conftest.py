@@ -42,8 +42,10 @@ def stack() -> Iterator[Stack]:
     try:
         running.start()
         yield running
-        check_logs_once_quiet(running)
-        check_nothing_leaked(running)
+        try:
+            check_logs_once_quiet(running)
+        finally:
+            check_nothing_leaked(running)  # even then: a leak leaves no trace once the containers are gone
     finally:
         running.finish()
 

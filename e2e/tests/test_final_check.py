@@ -107,3 +107,19 @@ def test_the_stack_is_removed_only_after_the_last_check(monkeypatch: pytest.Monk
     assert next(fixture, "over") == "over"
 
     assert done == list(steps)
+
+
+def test_the_last_scan_runs_even_if_the_last_log_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The containers are removed next, so a leak would leave no trace."""
+    done: list[str] = []
+    running = SimpleNamespace(start=lambda: None, wait_until_quiet=lambda: None, log_problems=lambda: ["a fault"],
+                              finish=lambda: done.append("finish"))
+    monkeypatch.setattr(conftest, "findings_now", lambda _: done.append("scan") or [])
+    monkeypatch.setattr(Stack, "create", lambda: running)
+    fixture = conftest.stack.__wrapped__()
+
+    next(fixture)
+    with pytest.raises(pytest.fail.Exception, match="a fault"):
+        next(fixture)
+
+    assert done == ["scan", "finish"]
