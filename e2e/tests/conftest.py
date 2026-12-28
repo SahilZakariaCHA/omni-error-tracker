@@ -8,7 +8,7 @@ removed, everything it holds is also scanned for fake PHI.
 from collections.abc import Iterator
 
 import pytest
-from places import findings, read_after_a_report
+from places import findings, read_then_stop_samples
 from scan import Finding
 from stack import Stack
 
@@ -26,7 +26,7 @@ def check_logs_once_quiet(stack: Stack) -> None:
 
 
 def findings_now(stack: Stack) -> list[Finding]:
-    return findings(stack, read_after_a_report(stack))
+    return findings(stack, read_then_stop_samples(stack))
 
 
 def check_nothing_leaked(stack: Stack) -> None:

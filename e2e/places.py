@@ -104,13 +104,18 @@ def read_after_a_report(stack: Stack, admin: psycopg.Connection | None = None) -
     return read_everything(stack, admin)
 
 
+def read_then_stop_samples(stack: Stack) -> Everything:
+    """Everything, with what the sample apps log as they stop. A log is lost with its container, so
+    this comes before removing them. Files are read first: a stopped container has none."""
+    everything = read_after_a_report(stack)
+    stack.stop_samples()
+    return everything.having(read_containers(stack))
+
+
 def scan_then_recreate_samples(stack: Stack, skip: Mapping[str, Counter[str]]) -> None:
     """Recreating a container deletes its log, so everything is scanned for the usual values once
     more just before. `skip` holds the exact traceback lines a test planted, by service."""
-    everything = read_after_a_report(stack)
-    # Stopped before their logs are read again, so nothing can be logged after the scan and lost.
-    stack.stop_samples()
-    if left := findings(stack, everything.having(read_containers(stack)).without(skip)):
+    if left := findings(stack, read_then_stop_samples(stack).without(skip)):
         raise StackError("found before recreating the sample apps: "
                          + ", ".join(f"{each.place}: {each.label}" for each in left))
     stack.recreate_samples()
@@ -162,6 +167,10 @@ def _read_tables(admin: psycopg.Connection) -> tuple[dict[str, dict[str, str]], 
                                        for place, name in enumerate(names)}
         rows[f"{schema}.{table}"] = len(read)
     _require_all_tables(admin, rows)
+    listed = admin.execute("""SELECT table_schema, table_name, column_name FROM information_schema.columns
+                               JOIN information_schema.tables USING (table_schema, table_name)
+                               WHERE table_type <> 'VIEW' AND table_schema <> ALL(%s)""", [SYSTEM_SCHEMAS]).fetchall()
+    require_all_columns({(*table, name) for table, names in columns.items() for name in names}, set(listed))
     return tables, rows
 
 
@@ -186,6 +195,12 @@ def _require_all_tables(admin: psycopg.Connection, rows: Mapping[str, int]) -> N
     if rows != counted:
         wrong = sorted(table for table in {*rows, *counted} if rows.get(table) != counted.get(table))
         raise StackError(f"tables not read in full: {wrong}")
+
+
+def require_all_columns(read: set[tuple[str, str, str]], listed: set[tuple[str, str, str]]) -> None:
+    """Each is a schema, table and column. Counting rows doesn't show a column that was left out."""
+    if wrong := sorted(".".join(column) for column in read ^ listed):
+        raise StackError(f"columns not read, or read but not listed: {wrong}")
 
 
 def read_containers(stack: Stack) -> dict[str, str]:
@@ -261,7 +276,7 @@ def _read_store(store: redis.Redis) -> dict[str, str] | None:
 
 
 def _value(store: redis.Redis, key: bytes) -> str | None:
-    """A key's whole value as text, field names included. None if the key has gone."""
+    """A key's whole value as text, field names and scores included. None if the key has gone."""
     kind = store.type(key).decode()
     if kind == "none":
         return None
@@ -269,7 +284,8 @@ def _value(store: redis.Redis, key: bytes) -> str | None:
                "hash": lambda: [part for pair in store.hgetall(key).items() for part in pair],
                "list": lambda: store.lrange(key, 0, -1),
                "set": lambda: store.smembers(key),
-               "zset": lambda: store.zrange(key, 0, -1)}
+               "zset": lambda: [part for member, score in store.zrange(key, 0, -1, withscores=True)
+                                for part in (member, str(score).encode())]}
     if kind not in readers:
         raise StackError(f"the scan can't read a Redis value of type {kind}")
     parts = [part for part in readers[kind]() if part is not None]

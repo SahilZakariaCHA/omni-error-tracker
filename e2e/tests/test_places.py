@@ -22,6 +22,8 @@ from places import (
 from scan import Finding, fake_phi, find
 from stack import StackError
 
+import conftest
+
 LOGS = {("receiver", "a1"): "line", ("migrate", "b2"): "line", ("keys", "c3"): ""}
 
 
@@ -205,3 +207,39 @@ def test_the_sample_containers_are_recreated_only_after_a_clean_scan(monkeypatch
     with pytest.raises(StackError, match="a label"):
         places.scan_then_recreate_samples(stack, {"sample-web": SKIP})
     assert "recreate" not in done
+
+
+def test_every_place_read_is_scanned() -> None:
+    """Exited and one-off containers included: the planted values are only in running ones."""
+    parts = {"containers": {"migrate 1": "log one", "receiver 2": "log two"}, "redis": {"key": "value"},
+             "files": {"receiver file #1": "path"}}
+    everything = Everything(tables={"public.apps": {"name": "a name"}}, rows={}, slow_log="slow", **parts)
+
+    text = everything.places().values()
+
+    assert sorted(text) == sorted(["log one", "log two", "key\nvalue", "path", "a name", "slow"])
+
+
+def test_a_sorted_sets_scores_are_read() -> None:
+    store = SimpleNamespace(type=lambda _: b"zset", zrange=lambda *_, withscores=False: [(b"member", 123.0)])
+
+    assert places._value(store, b"key") == "member\n123.0"
+
+
+def test_a_column_left_out_is_an_error_not_a_pass() -> None:
+    listed = {("public", "events", "route"), ("public", "events", "frames")}
+    places.require_all_columns(listed, listed)
+
+    with pytest.raises(StackError, match="public.events.route"):
+        places.require_all_columns(listed - {("public", "events", "route")}, listed)
+
+
+def test_the_last_scan_reads_what_the_sample_apps_log_as_they_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    everything = Everything(tables={}, rows={}, containers={"sample-web 1": "before"}, redis={}, slow_log="", files={})
+    log = {"sample-web 1": "before"}
+    monkeypatch.setattr(places, "read_after_a_report", lambda _: everything)
+    monkeypatch.setattr(places, "read_containers", lambda _: dict(log))
+    monkeypatch.setattr(conftest, "findings", lambda _, seen: seen.containers["sample-web 1"])
+    stack = SimpleNamespace(stop_samples=lambda: log.update({"sample-web 1": "before, then stopping"}))
+
+    assert conftest.findings_now(stack) == "before, then stopping"

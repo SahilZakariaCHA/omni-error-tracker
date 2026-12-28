@@ -184,6 +184,8 @@ class Stack:
     def finish(self) -> None:
         """Removes everything this run made, unless E2E_KEEP=1 asks to leave it running."""
         if os.environ.get(KEEP_VARIABLE) == "1":
+            with suppress(StackError):  # the last scan stops these two; there are none if starting failed
+                self.compose("start", *SAMPLE_SERVICES)
             return
         try:
             self.remove_containers()
