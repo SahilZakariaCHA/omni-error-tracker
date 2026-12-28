@@ -378,6 +378,7 @@ The unique (issue, kind, window_start) constraint on `alert_log` ensures that tw
 
 - **gunicorn's address.** `tracker/gunicorn.conf.py` sets no `bind`, so in a container gunicorn would listen only on 127.0.0.1. Pass `--bind 0.0.0.0:8000`, as `docker/receiver/Dockerfile` does.
 - **gunicorn's admin socket.** gunicorn 27.0.1 opens a control socket by default, which can change the number of workers, reload or shut down. Nothing here uses it, and the receiver's user has no home folder to put it in. Pass `--no-control-socket`, as the Dockerfile does. If the task definition replaces the image's command, it must repeat both options.
+- **The receiver's image isn't reproducible yet.** `docker/receiver/Dockerfile` pins its base image by tag, and `tracker/requirements.txt` pins only direct packages. Pin the image by digest, and install from a lock file with hashes.
 - **Postgres's own log.** Set both of these, as `e2e/compose.yaml` does:
   - `log_min_error_statement = panic`, because by default Postgres logs the full text of a failed statement, which can include stored values or a key hash;
   - `log_error_verbosity = terse`, because constraint errors add DETAIL lines that quote the row ("Failing row contains …", "Key (…)=(…) already exists").
