@@ -76,6 +76,17 @@ def test_a_duplicate_of_a_scrubbed_report_is_not_counted_again(stack: Stack) -> 
     assert risen(before, state(stack)) == {"scrubbed_count": 1, "events": 1}
 
 
+def test_another_apps_name_counts_against_the_keys_own_app(stack: Stack) -> None:
+    """The fixture's app doesn't exist, so it can't show a count going to the app a report names."""
+    before = state(stack)
+
+    reply = stack.post({**good_report(), "app": SAMPLE_APP}, key=stack.keys[DIRECT_APP])
+
+    assert (reply.status, reply.body["error"]) == (400, "app_mismatch")
+    assert risen(before, state(stack)) == {"app_mismatch_count": 1}
+    assert stack.counters(SAMPLE_APP) == NONE
+
+
 def test_a_clean_report_raises_no_counter(stack: Stack) -> None:
     before = state(stack)
 
