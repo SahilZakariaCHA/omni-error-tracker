@@ -31,6 +31,7 @@ URL_DECODES = 2
 SEPARATOR = r"(?:[^\w\n]|_){0,3}"
 ISO_DATE = re.compile(r"(?<!\d)(\d{4})[-/](\d\d)[-/](\d\d)(?!\d)")
 PARTS = re.compile(r"[^\W_]+")
+ESCAPED_SPACE = re.compile(r"\\+[nrt]")
 JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
@@ -138,10 +139,12 @@ def _any_date_format(day: date) -> re.Pattern[str]:
 
 
 def _readings(text: str) -> list[str]:
-    """The text as it is, with JSON escapes undone, and with URL encoding undone once and twice."""
+    """The text as it is, with JSON escapes undone, and with URL encoding undone once and twice. Then
+    each of those with escaped line breaks and tabs as spaces, so they can separate a value's parts."""
     readings = [text, JSON_ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), text).replace("\\/", "/")]
     for _ in range(URL_DECODES):
         readings.append(unquote(readings[-1]))
+    readings += [ESCAPED_SPACE.sub(" ", reading) for reading in readings]
     return list(dict.fromkeys(readings))
 
 

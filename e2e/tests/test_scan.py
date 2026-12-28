@@ -83,6 +83,14 @@ def test_other_numbers_are_not_the_ssn(text: str) -> None:
     assert not found(SSN, text)
 
 
+@pytest.mark.parametrize("text", [json.dumps("Jane\nTestpatient"), repr("Jane\tTestpatient"), "Jane%5CnTestpatient",
+                                  json.dumps(json.dumps("Jane\r\nTestpatient"))])
+def test_finds_a_name_split_by_an_escaped_line_break_or_tab(text: str) -> None:
+    """As JSON and Python's repr write them. A real line break still separates values."""
+    assert found(NAME, text)
+    assert not found(NAME, "Jane\nTestpatient")
+
+
 def test_a_longer_number_is_not_the_phone_number() -> None:
     assert not found(PHONE, "22025550147")
     assert not found(PHONE, "912025550147")
