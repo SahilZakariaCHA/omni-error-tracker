@@ -11,7 +11,7 @@ from collections.abc import Mapping
 
 import pytest
 from direct import REPORTS, prepared
-from places import Everything, findings, key_hashes, read_everything
+from places import Everything, findings, key_hashes, read_after_a_report
 from sample import (
     CASES,
     CELERY_CASES,
@@ -23,7 +23,7 @@ from sample import (
     send,
 )
 from scan import CONTRACT, fake_phi
-from stack import COUNTERS, DIRECT_APP, SAMPLE_APP, Stack, good_report
+from stack import COUNTERS, DIRECT_APP, SAMPLE_APP, Stack
 
 TABLES = {"apps", "app_keys", "issues", "events", "issue_hourly_counts", "audit_log", "audit_exports", "alert_rules",
           "alert_log", "django_migrations"}
@@ -75,9 +75,7 @@ def send_everything(stack: Stack) -> None:
 @pytest.fixture(scope="module")
 def everything(stack: Stack) -> Everything:
     send_everything(stack)
-    # A bucket expires 11 seconds after its last use, and Redis is read first.
-    assert stack.post(good_report(), key=stack.keys[DIRECT_APP]).status == 202
-    return read_everything(stack)
+    return read_after_a_report(stack)
 
 
 def test_the_cases_are_the_ones_the_plan_counts() -> None:

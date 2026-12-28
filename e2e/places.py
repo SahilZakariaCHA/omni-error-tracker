@@ -5,14 +5,15 @@ separate list, and raises if anything is missing. A scan of too little must neve
 """
 
 import json
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 import psycopg
 import redis
 from psycopg import sql
 from scan import Finding, Value, fake_phi, find, secret
-from stack import SAMPLE_SERVICES, Stack, StackError
+from stack import DIRECT_APP, SAMPLE_SERVICES, Stack, StackError, good_report
 
 # Services that finish their work and exit. Two of them print nothing when all is well.
 SILENT_SERVICES = frozenset({"certificates", "keys"})
@@ -72,11 +73,54 @@ class Everything:
                    for number, (key, value) in enumerate(self.redis.items(), start=1)},
                 "Redis slow log": self.slow_log, **self.files}
 
+    def having(self, containers: Mapping[str, str]) -> "Everything":
+        """The same, but with these container logs."""
+        return replace(self, containers=containers)
 
-def read_everything(stack: Stack) -> Everything:
-    """Redis first: its buckets expire 11 seconds after the report sent just before this."""
+    def without(self, skip: Mapping[str, Counter[str]]) -> "Everything":
+        """The same, but for lines a test planted in a service's log (`without_lines`)."""
+        return self.having({name: without_lines(log, skip[name.split()[0]]) if name.split()[0] in skip else log
+                            for name, log in self.containers.items()})
+
+
+def without_lines(log: str, skip: Counter[str]) -> str:
+    """The log without these whole lines, each skipped only as often as it was planted. The same
+    text on any other line stays, so what a skipped line holds is never exempt."""
+    left, kept = Counter(skip), []
+    for line in log.splitlines():
+        if left[line] > 0:
+            left[line] -= 1
+        else:
+            kept.append(line)
+    if left.total():
+        raise StackError(f"{left.total()} line(s) to skip aren't in the log")
+    return "\n".join(kept)
+
+
+def read_after_a_report(stack: Stack, admin: psycopg.Connection | None = None) -> Everything:
+    """A Redis bucket expires 11 seconds after its last use, so a report is sent just before."""
+    if stack.post(good_report(), key=stack.keys[DIRECT_APP]).status != 202:
+        raise StackError("the report sent before the scan was refused")
+    return read_everything(stack, admin)
+
+
+def scan_then_recreate_samples(stack: Stack, skip: Mapping[str, Counter[str]]) -> None:
+    """Recreating a container deletes its log, so everything is scanned for the usual values once
+    more just before. `skip` holds the exact traceback lines a test planted, by service."""
+    everything = read_after_a_report(stack)
+    # Stopped before their logs are read again, so nothing can be logged after the scan and lost.
+    stack.stop_samples()
+    if left := findings(stack, everything.having(read_containers(stack)).without(skip)):
+        raise StackError("found before recreating the sample apps: "
+                         + ", ".join(f"{each.place}: {each.label}" for each in left))
+    stack.recreate_samples()
+
+
+def read_everything(stack: Stack, admin: psycopg.Connection | None = None) -> Everything:
+    """Redis first: its buckets expire 11 seconds after the report sent just before this. `admin`
+    is a test's own connection, whose open transaction is then read too."""
     store = read_redis(stack)
-    tables, rows = read_tables(stack)
+    tables, rows = read_tables(stack, admin)
     return Everything(tables=tables, rows=rows, containers=read_containers(stack), redis=store,
                       slow_log=read_slow_log(stack), files=read_files(stack))
 
@@ -86,31 +130,38 @@ def key_hashes(everything: Everything) -> list[Value]:
     return [secret(f"key hash #{number}", text) for number, text in enumerate(hashes, start=1)]
 
 
-def findings(stack: Stack, everything: Everything) -> list[Finding]:
+def findings(stack: Stack, everything: Everything, planted: Iterable[Value] = ()) -> list[Finding]:
     """Every fake-PHI value, app key and secret of the run, in every place. The keys' hashes too,
-    in every place but the table that is meant to hold them."""
+    in every place but the table that is meant to hold them. `planted` values are looked for as well."""
     columns = {name for table in everything.tables.values() for name in table}
     values = [*fake_phi(may_be_stored=columns), *(secret(f"{app} key", key) for app, key in stack.keys.items()),
-              *(secret(name, text) for name, text in stack.secrets.items())]
+              *(secret(name, text) for name, text in stack.secrets.items()), *planted]
     places = everything.places()
     without_keys_table = {place: text for place, text in places.items() if not place.startswith(f"table {KEYS_TABLE},")}
     return find(values, places) + find(key_hashes(everything), without_keys_table)
 
 
-def read_tables(stack: Stack) -> tuple[dict[str, dict[str, str]], dict[str, int]]:
+def read_tables(stack: Stack, admin: psycopg.Connection | None = None
+                ) -> tuple[dict[str, dict[str, str]], dict[str, int]]:
     """Every table outside Postgres's own schemas, as the admin, whom row security can't limit."""
-    with stack.admin() as admin:
+    if admin is not None:
+        return _read_tables(admin)
+    with stack.admin() as own:
         # One snapshot, so the rows counted are the rows read.
-        admin.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-        columns = _columns(admin)
-        tables, rows = {}, {}
-        for (schema, table), names in columns.items():
-            chosen = sql.SQL(", ").join(sql.SQL("{}::text").format(sql.Identifier(name)) for name in names)
-            read = admin.execute(sql.SQL("SELECT {} FROM {}").format(chosen, sql.Identifier(schema, table))).fetchall()
-            tables[f"{schema}.{table}"] = {name: "\n".join(row[place] or "" for row in read)
-                                           for place, name in enumerate(names)}
-            rows[f"{schema}.{table}"] = len(read)
-        _require_all_tables(admin, rows)
+        own.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        return _read_tables(own)
+
+
+def _read_tables(admin: psycopg.Connection) -> tuple[dict[str, dict[str, str]], dict[str, int]]:
+    columns = _columns(admin)
+    tables, rows = {}, {}
+    for (schema, table), names in columns.items():
+        chosen = sql.SQL(", ").join(sql.SQL("{}::text").format(sql.Identifier(name)) for name in names)
+        read = admin.execute(sql.SQL("SELECT {} FROM {}").format(chosen, sql.Identifier(schema, table))).fetchall()
+        tables[f"{schema}.{table}"] = {name: "\n".join(row[place] or "" for row in read)
+                                       for place, name in enumerate(names)}
+        rows[f"{schema}.{table}"] = len(read)
+    _require_all_tables(admin, rows)
     return tables, rows
 
 

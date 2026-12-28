@@ -6,12 +6,13 @@ import time
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import psycopg
 from log_checks import SAMPLE_APP, app_reports, parse
 from scan import FIXTURES
-from stack import REQUEST_SECONDS, Stack
+from stack import REQUEST_SECONDS, Stack, StackError
 
 CASE_HEADER = "X-Sample-Case"
 # The logging cases have no request of their own, so they go to a page that logs.
@@ -31,6 +32,10 @@ CASES: dict[str, dict[str, Any]] = {
     for case in json.loads((FIXTURES / "fake_phi/catcher_inputs.json").read_text(encoding="utf-8"))["inputs"]}
 CELERY_CASES = {name: case for name, case in CASES.items() if "celery" in case["simulate"]}
 WEB_CASES = {name: case for name, case in CASES.items() if name not in CELERY_CASES}
+# Where the sample app is in its container, under the fake home folder, and its source here.
+SAMPLE_ROOT = "/home/jane.testpatient/app"
+PLANTS = Path(__file__).parent / "sample_app/app/records/plants.py"
+FORM = "application/x-www-form-urlencoded"
 PROBE = """
 import socket, sys
 try:
@@ -77,7 +82,7 @@ def send(stack: Stack, name: str, *, without: str | None = None, page: str = LOG
     body = None
     if "body" in request:
         body = urllib.parse.urlencode(request["body"])
-        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        headers["Content-Type"] = FORM
     return _request(stack, "POST" if body else "GET", target, body, headers).status
 
 
@@ -89,6 +94,21 @@ def fail(stack: Stack, kind: str) -> Answer:
 def queue(stack: Stack, task: str) -> int:
     """Has sample-web queue one of the failing tasks in records/tasks.py. It answers 404 to any other."""
     return _request(stack, "GET", f"/tasks/{task}/").status
+
+
+def log_planted(stack: Stack, service: str, *, message: str, exception: str) -> None:
+    """Has a running sample app log this text through the catcher's logger, with a traceback."""
+    body = urllib.parse.urlencode({"message": message, "exception": exception})
+    answer = _request(stack, "POST", f"/plant/{service}/", body, {"Content-Type": FORM})
+    if answer.status != 200:
+        raise StackError(f"sample-web answered {answer.status} to a planted log line")
+
+
+def planted_source_line() -> int:
+    """The line in records/plants.py that raises, so the one its traceback names."""
+    [number] = [number for number, line in enumerate(PLANTS.read_text(encoding="utf-8").splitlines(), start=1)
+                if line.strip().startswith("raise ")]
+    return number
 
 
 def _request(stack: Stack, method: str, target: str, body: str | None = None,

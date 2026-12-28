@@ -163,10 +163,23 @@ class Stack:
         self.keys = json.loads((self.run_dir / "keys" / "keys.json").read_text(encoding="utf-8"))
         self.compose("up", "-d", "--no-build", "receiver")
         self._wait_until_ready("receiver", self._receiver_is_ready)
-        # --no-deps: it depends on nothing here, and must never restart the tracker side.
-        self.compose("up", "-d", "--no-build", "--no-deps", "sample-web", "sample-worker")
+        self._start_samples()
+
+    def _start_samples(self, *options: str) -> None:
+        # --no-deps: they depend on nothing here, and must never restart the tracker side.
+        self.compose("up", "-d", "--no-build", "--no-deps", *options, *SAMPLE_SERVICES)
         self._wait_until_ready("sample-web", self._sample_web_is_ready)
         self._wait_until_ready("sample-worker", self._sample_worker_is_ready)
+
+    def stop_samples(self) -> None:
+        self.compose("stop", *SAMPLE_SERVICES)
+
+    def recreate_samples(self) -> None:
+        """New containers with new logs, so no line declared for the old ones is expected any more.
+        Only for places.scan_then_recreate_samples, which scans the old logs first."""
+        self._start_samples("--force-recreate")
+        for expected in self.expected_lines.values():
+            expected.clear()
 
     def finish(self) -> None:
         """Removes everything this run made, unless E2E_KEEP=1 asks to leave it running."""

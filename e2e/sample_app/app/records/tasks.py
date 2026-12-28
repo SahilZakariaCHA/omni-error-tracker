@@ -5,7 +5,7 @@ from typing import Any
 
 from celery import Task, shared_task
 
-from records import cases, faults, imports
+from records import cases, faults, imports, plants
 
 
 @shared_task(bind=True)
@@ -40,6 +40,11 @@ def nightly_check() -> None:
 @shared_task
 def manual_check() -> None:
     faults.check_records()
+
+
+@shared_task
+def log_planted(message: str, exception: str) -> None:
+    plants.log_through_catcher(message, exception)
 
 
 FAILING = {task.__name__: task for task in (nightly_sync, manual_sync, nightly_check, manual_check)}

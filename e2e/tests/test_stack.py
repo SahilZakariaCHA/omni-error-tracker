@@ -87,3 +87,19 @@ def test_an_unreadable_answer_about_the_receivers_workers_is_an_error(
 
     with pytest.raises(StackError, match="workers"):
         unstarted.receiver_workers_on_redis()
+
+
+def test_recreating_the_sample_apps_resets_the_lines_tests_declared(
+        unstarted: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Their logs start again, so a line declared for the old ones would excuse a real fault."""
+    commands: list[tuple[str, ...]] = []
+    monkeypatch.setattr(unstarted, "compose", lambda *arguments, **_: commands.append(arguments) or "")
+    monkeypatch.setattr(unstarted, "_wait_until_ready", lambda *_: None)
+    unstarted.expect_line("sample-web", "a line")
+
+    unstarted.recreate_samples()
+
+    assert not any(unstarted.expected_lines.values())
+    [command] = commands
+    assert {"--force-recreate", "--no-deps"} <= set(command)
+    assert command[-2:] == ("sample-web", "sample-worker")

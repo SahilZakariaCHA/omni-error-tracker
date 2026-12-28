@@ -7,7 +7,7 @@ from celery import current_app
 from django.core.exceptions import BadRequest
 from django.http import Http404, HttpRequest, HttpResponse
 
-from records import cases, faults, imports, lookup, models, tasks
+from records import cases, faults, imports, lookup, models, plants, tasks
 
 SCRATCH_FILE = "/home/jane.testpatient/scratch/patch.py"
 
@@ -77,6 +77,15 @@ def fault(request: HttpRequest, kind: str) -> HttpResponse:
     if kind not in faults.BY_NAME:
         raise Http404
     faults.BY_NAME[kind]()
+    return HttpResponse("ok")
+
+
+def plant(request: HttpRequest, service: str) -> HttpResponse:
+    """Logs the posted text through the catcher's logger, here or in the worker."""
+    log = {"sample-web": plants.log_through_catcher, "sample-worker": tasks.log_planted.delay}.get(service)
+    if log is None:
+        raise Http404
+    log(request.POST["message"], request.POST["exception"])
     return HttpResponse("ok")
 
 

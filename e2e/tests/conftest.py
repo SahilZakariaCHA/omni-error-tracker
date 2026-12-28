@@ -1,15 +1,16 @@
 """One Compose stack for the whole run. Tests that ask for `stack` start it; the others don't.
 
-After every test that uses the stack, and once more before it is removed, the logs of
-the receiver and the sample apps, and the sample app's counters, are checked (log_checks.py). Before it is removed, everything it holds is also scanned for fake PHI.
+After every test that uses the stack, and once more before it is removed, the logs of the receiver
+and the sample apps, and the sample app's counters, are checked (log_checks.py). Before it is
+removed, everything it holds is also scanned for fake PHI.
 """
 
 from collections.abc import Iterator
 
 import pytest
-from places import findings, read_everything
+from places import findings, read_after_a_report
 from scan import Finding
-from stack import DIRECT_APP, Stack, good_report
+from stack import Stack
 
 
 def check_logs(stack: Stack) -> None:
@@ -25,10 +26,7 @@ def check_logs_once_quiet(stack: Stack) -> None:
 
 
 def findings_now(stack: Stack) -> list[Finding]:
-    """A Redis bucket expires 11 seconds after its last use, so a report is sent just before."""
-    if stack.post(good_report(), key=stack.keys[DIRECT_APP]).status != 202:
-        pytest.fail("the report sent before the last scan was refused", pytrace=False)
-    return findings(stack, read_everything(stack))
+    return findings(stack, read_after_a_report(stack))
 
 
 def check_nothing_leaked(stack: Stack) -> None:

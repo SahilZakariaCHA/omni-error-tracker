@@ -2,19 +2,24 @@
 
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
+import places
 import pytest
 from places import (
     LIST_FILES,
+    Everything,
     read_files,
     read_redis,
     read_slow_log,
     require_all_containers,
+    without_lines,
 )
+from scan import Finding, fake_phi, find
 from stack import StackError
 
 LOGS = {("receiver", "a1"): "line", ("migrate", "b2"): "line", ("keys", "c3"): ""}
@@ -153,3 +158,50 @@ def test_every_command_in_redis_slow_log_is_read() -> None:
 def test_a_full_slow_log_is_an_error_because_older_entries_are_gone() -> None:
     with pytest.raises(StackError, match="slow log"):
         slow_log([b"PING"] * 3, most=3)
+
+
+HOME_LINE = '  File "/home/jane.testpatient/app/records/plants.py", line 9, in log'
+SKIP = Counter(["Traceback (most recent call last):", HOME_LINE])
+PLANTED_LOG = "\n".join(["INFO normal -", *SKIP, "ERROR normal -"])
+
+
+def test_only_the_exact_lines_are_skipped_and_only_once_each() -> None:
+    assert without_lines(PLANTED_LOG, SKIP) == "INFO normal -\nERROR normal -"
+    assert without_lines(f"{PLANTED_LOG}\n{HOME_LINE}", SKIP).endswith(HOME_LINE)
+    assert SKIP.total() == 2  # what the caller holds isn't used up
+
+
+@pytest.mark.parametrize("line", [HOME_LINE + " ", HOME_LINE.strip(), "x" + HOME_LINE,
+                                  "opened /home/jane.testpatient/app/records/plants.py"])
+def test_the_fake_home_folder_on_any_other_line_is_still_found(line: str) -> None:
+    left = without_lines(f"{line}\n{PLANTED_LOG}\n{line}", SKIP)
+
+    assert left.count("jane.testpatient") == 2
+    assert find(fake_phi(), {"log": left})
+
+
+def test_a_line_to_skip_that_isnt_there_is_an_error() -> None:
+    with pytest.raises(StackError, match="skip"):
+        without_lines("INFO normal -", SKIP)
+
+
+def test_the_sample_containers_are_recreated_only_after_a_clean_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stopped first, so that nothing can be logged after the scan and lost."""
+    done: list[str] = []
+    stack = SimpleNamespace(stop_samples=lambda: done.append("stop"), recreate_samples=lambda: done.append("recreate"))
+    everything = Everything(tables={}, rows={}, containers={"sample-web 1": "old"}, redis={}, slow_log="", files={})
+    monkeypatch.setattr(places, "read_after_a_report", lambda _: done.append("read") or everything)
+    monkeypatch.setattr(places, "read_containers", lambda _: done.append("logs") or {"sample-web 1": PLANTED_LOG})
+    scanned = []
+    monkeypatch.setattr(places, "findings", lambda _, seen: done.append("scan") or scanned.append(seen) or [])
+
+    places.scan_then_recreate_samples(stack, {"sample-web": SKIP})
+
+    assert done == ["read", "stop", "logs", "scan", "recreate"]
+    assert scanned[0].containers == {"sample-web 1": "INFO normal -\nERROR normal -"}
+
+    done.clear()
+    monkeypatch.setattr(places, "findings", lambda *_: [Finding("container sample-web 1", "a label")])
+    with pytest.raises(StackError, match="a label"):
+        places.scan_then_recreate_samples(stack, {"sample-web": SKIP})
+    assert "recreate" not in done

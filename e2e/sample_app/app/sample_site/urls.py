@@ -12,5 +12,6 @@ urlpatterns = [
     path("imports/nightly/", views.nightly_import),
     path("tasks/", views.queue_task),
     path("tasks/<str:name>/", views.queue_failing_task),
+    path("plant/<str:service>/", views.plant),
     path("faults/<str:kind>/", views.fault),
 ]
