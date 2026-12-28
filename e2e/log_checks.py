@@ -65,7 +65,7 @@ def parse(log: str) -> list[Line]:
     """The lines of a log read with `--timestamps`. Refuses an empty log: it proves nothing."""
     lines = [_line(text) for text in log.splitlines() if text]
     if not lines:
-        raise ValueError("the receiver's log is empty")
+        raise ValueError("the log is empty")
     return lines
 
 
