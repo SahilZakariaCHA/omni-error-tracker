@@ -17,14 +17,6 @@ AUDIT_TABLES = ("audit_log", "audit_exports")
 AUDIT_FUNCTIONS = ("audit_append_only", "audit_actor_from_session")
 
 
-def receiver_connections(stack: Stack) -> int:
-    """Redis clients that are neither this test (through the published port) nor the health check."""
-    with stack.redis() as store:
-        own = store.client_info()["addr"].rpartition(":")[0]
-        hosts = [client["addr"].rpartition(":")[0] for client in store.client_list()]
-    return len([host for host in hosts if host not in (own, "127.0.0.1")])
-
-
 def test_a_report_without_a_key_gets_401(stack: Stack) -> None:
     reply = stack.post_expecting_401(good_report(), key=None)
 
@@ -60,9 +52,9 @@ def test_the_rate_limit_uses_redis(stack: Stack) -> None:
     limiter gives Redis only 100 ms before it lets reports through unchecked."""
     for _ in range(MOST_REPORTS):
         assert stack.post(good_report(), key=stack.keys[DIRECT_APP]).status == 202
-        if receiver_connections(stack) >= WORKERS:
+        if len(stack.receiver_workers_on_redis()) == WORKERS:
             break
-    assert receiver_connections(stack) >= WORKERS
+    assert len(stack.receiver_workers_on_redis()) == WORKERS
 
     with stack.admin() as admin:
         key_id = admin.execute("SELECT k.id FROM app_keys k JOIN apps a ON a.id = k.app_id WHERE a.name = %s",

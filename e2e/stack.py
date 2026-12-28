@@ -56,6 +56,23 @@ ENVIRONMENT = "development"
 PROTOCOL = json.loads((CONTRACT / "protocol.json").read_text(encoding="utf-8"))
 ENDPOINT = "/api/errors/v1/events"
 CERTIFICATE_DAYS = "2"
+# Runs inside the receiver. Prints the process ID of the gunicorn worker (a child of the container's
+# first process) behind each open connection to Redis: 18EB is port 6379, and 01 means established.
+WORKERS_ON_REDIS = """
+import os
+sockets = {"socket:[%s]" % line.split()[9] for line in open("/proc/net/tcp").readlines()[1:]
+           if line.split()[2].endswith(":18EB") and line.split()[3] == "01"}
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        if open("/proc/%s/stat" % pid).read().rpartition(")")[2].split()[1] != "1":
+            continue
+        links = [os.readlink("/proc/%s/fd/%s" % (pid, name)) for name in os.listdir("/proc/%s/fd" % pid)]
+    except FileNotFoundError:
+        continue
+    for link in links:
+        if link in sockets:
+            print(pid)
+"""
 BUILD_SECONDS = 900
 COMMAND_SECONDS = 180
 START_SECONDS = 60
@@ -334,6 +351,13 @@ class Stack:
         return redis.Redis(**{"host": host, "port": port, "password": self.secrets["E2E_REDIS_PASSWORD"],
                               "ssl": True, "ssl_ca_certs": str(self.ca), "ssl_cert_reqs": ssl.CERT_REQUIRED,
                               "ssl_check_hostname": True, "socket_timeout": 5, "decode_responses": True, **options})
+
+    def receiver_workers_on_redis(self) -> set[int]:
+        """The receiver's worker processes that hold a connection to Redis, however many each holds."""
+        answer = self.execute("receiver", "python", "-c", WORKERS_ON_REDIS).split()
+        if not all(pid.isdigit() for pid in answer):
+            raise StackError("couldn't read which of the receiver's workers are connected to Redis")
+        return {int(pid) for pid in answer}
 
     def execute(self, service: str, *command: str) -> str:
         """Runs a command inside a running container. Its output isn't part of that container's log."""

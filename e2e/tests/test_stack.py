@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 import stack as stack_module
-from stack import PROJECT, Container, Stack, compose_command, compose_environment
+from stack import (
+    PROJECT,
+    Container,
+    Stack,
+    StackError,
+    compose_command,
+    compose_environment,
+)
 
 
 @pytest.fixture
@@ -62,3 +69,21 @@ def test_private_files_are_only_readable_by_the_person_running_the_tests(unstart
                                                 ("10001", False), ("tracker", False)])
 def test_root_is_recognised_with_or_without_a_group(user: str, expected: bool) -> None:
     assert Container("id", "receiver", True, user, True, (), ()).is_root is expected
+
+
+def test_two_redis_connections_of_one_receiver_worker_count_once(
+        unstarted: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each worker has four threads, so counting connections would take one worker for two."""
+    monkeypatch.setattr(unstarted, "execute", lambda *_: "7\n7\n")
+    assert unstarted.receiver_workers_on_redis() == {7}
+
+    monkeypatch.setattr(unstarted, "execute", lambda *_: "7\n8\n7\n")
+    assert unstarted.receiver_workers_on_redis() == {7, 8}
+
+
+def test_an_unreadable_answer_about_the_receivers_workers_is_an_error(
+        unstarted: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(unstarted, "execute", lambda *_: "Permission denied")
+
+    with pytest.raises(StackError, match="workers"):
+        unstarted.receiver_workers_on_redis()
