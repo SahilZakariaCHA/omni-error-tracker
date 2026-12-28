@@ -413,13 +413,27 @@ class Stack:
         """Each container's whole log by service, one-off and exited ones included (Compose's own
         `logs` leaves one-off containers out). Fails if a setup step's container is missing."""
         logs: dict[str, str] = {}
-        for container in self.containers():
-            log = _run(["docker", "logs", container.id], seconds=COMMAND_SECONDS, with_errors=True)
-            logs[container.service] = logs.get(container.service, "") + log
+        for (service, _), log in self.logs_by_container().items():
+            logs[service] = logs.get(service, "") + log
         missing = set(SETUP_STEPS) - logs.keys()
         if missing:
             raise StackError(f"no container, so no log, for {sorted(missing)}")
         return logs
+
+    def logs_by_container(self) -> dict[tuple[str, str], str]:
+        """Every container's whole log, by service and container ID."""
+        return {(container.service, container.id): _run(["docker", "logs", container.id], seconds=COMMAND_SECONDS,
+                                                        with_errors=True)
+                for container in self.containers()}
+
+    def container_ids_by_name(self) -> set[str]:
+        """The project's containers found by name instead of by label, as a check on `containers`."""
+        listed = _run(["docker", "ps", "-a", "--no-trunc", "--format", "{{.ID}} {{.Names}}"], seconds=COMMAND_SECONDS)
+        return {line.split()[0] for line in listed.splitlines() if line.split()[1].startswith(f"{PROJECT}-")}
+
+    def services(self) -> set[str]:
+        """Every service in compose.yaml, the setup steps included."""
+        return set(self.compose("--profile", "setup", "config", "--services").split())
 
     def containers(self) -> list[Container]:
         """Every container of the project, one-off and exited ones included."""

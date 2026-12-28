@@ -1,0 +1,149 @@
+"""Reads every place the tracker keeps or prints something, for the fake-PHI scan (scan.py).
+
+Each reader proves that it read everything it should: it compares what it read with a second,
+separate list, and raises if anything is missing. A scan of too little must never pass as clean.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+import psycopg
+import redis
+from psycopg import sql
+from stack import Stack, StackError
+
+# Services that finish their work and exit. Two of them print nothing when all is well.
+SILENT_SERVICES = frozenset({"certificates", "keys"})
+SYSTEM_SCHEMAS = ["pg_catalog", "information_schema", "pg_toast"]
+# A bucket may expire between listing Redis's keys and reading them, so the read starts again.
+REDIS_ATTEMPTS = 5
+
+
+@dataclass(frozen=True)
+class Everything:
+    """What was read, by place. The text is left out of its repr."""
+
+    # Table, then column, then every row's value on a line of its own.
+    tables: Mapping[str, Mapping[str, str]] = field(repr=False)
+    rows: Mapping[str, int]
+    # By service and container ID, since one service can have more than one container.
+    containers: Mapping[str, str] = field(repr=False)
+    redis: Mapping[str, str] = field(repr=False)
+
+    def places(self) -> dict[str, str]:
+        """Every place with its text, named so that a finding says where to look."""
+        return {**{f"table {table}, column {column}": text for table, columns in self.tables.items()
+                   for column, text in columns.items()},
+                **{f"container {name}": log for name, log in self.containers.items()},
+                **{f"Redis key #{number}": f"{key}\n{value}"
+                   for number, (key, value) in enumerate(self.redis.items(), start=1)}}
+
+
+def read_everything(stack: Stack) -> Everything:
+    """Redis first: its buckets expire 11 seconds after the report sent just before this."""
+    store = read_redis(stack)
+    tables, rows = read_tables(stack)
+    return Everything(tables=tables, rows=rows, containers=read_containers(stack), redis=store)
+
+
+def read_tables(stack: Stack) -> tuple[dict[str, dict[str, str]], dict[str, int]]:
+    """Every table outside Postgres's own schemas, as the admin, whom row security can't limit."""
+    with stack.admin() as admin:
+        # One snapshot, so the rows counted are the rows read.
+        admin.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        columns = _columns(admin)
+        tables, rows = {}, {}
+        for (schema, table), names in columns.items():
+            chosen = sql.SQL(", ").join(sql.SQL("{}::text").format(sql.Identifier(name)) for name in names)
+            read = admin.execute(sql.SQL("SELECT {} FROM {}").format(chosen, sql.Identifier(schema, table))).fetchall()
+            tables[f"{schema}.{table}"] = {name: "\n".join(row[place] or "" for row in read)
+                                           for place, name in enumerate(names)}
+            rows[f"{schema}.{table}"] = len(read)
+        _require_all_tables(admin, rows)
+    return tables, rows
+
+
+def _columns(admin: psycopg.Connection) -> dict[tuple[str, str], list[str]]:
+    listed = admin.execute("""SELECT n.nspname, c.relname, array_agg(a.attname::text ORDER BY a.attnum)
+                                FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                               WHERE c.relkind IN ('r', 'p', 'm', 'f') AND n.nspname <> ALL(%s)
+                               GROUP BY n.nspname, c.relname""", [SYSTEM_SCHEMAS]).fetchall()
+    return {(schema, table): names for schema, table, names in listed}
+
+
+def _require_all_tables(admin: psycopg.Connection, rows: Mapping[str, int]) -> None:
+    """Against another view of the catalogue, with every row counted again."""
+    listed = admin.execute("""SELECT table_schema, table_name FROM information_schema.tables
+                               WHERE table_type <> 'VIEW' AND table_schema <> ALL(%s)""", [SYSTEM_SCHEMAS]).fetchall()
+    counted = {f"{schema}.{table}": admin.execute(
+        sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(schema, table))).fetchone()[0]
+        for schema, table in listed}
+    if not counted:
+        raise StackError("the database has no tables to scan")
+    if rows != counted:
+        wrong = sorted(table for table in {*rows, *counted} if rows.get(table) != counted.get(table))
+        raise StackError(f"tables not read in full: {wrong}")
+
+
+def read_containers(stack: Stack) -> dict[str, str]:
+    """Every container's whole log, one-off and exited ones included."""
+    logs = stack.logs_by_container()
+    require_all_containers(logs, ids=stack.container_ids_by_name(), services=stack.services())
+    return {f"{service} {container[:12]}": log for (service, container), log in logs.items()}
+
+
+def require_all_containers(logs: Mapping[tuple[str, str], str], *, ids: set[str], services: set[str]) -> None:
+    """Against the containers that have the project's name, and the services in compose.yaml."""
+    unread = ids ^ {container for _, container in logs}
+    if unread:
+        raise StackError(f"containers not read, or read but not listed: {sorted(each[:12] for each in unread)}")
+    if missing := services ^ {service for service, _ in logs}:
+        raise StackError(f"services without a container that was read: {sorted(missing)}")
+    if silent := sorted(service for (service, _), log in logs.items()
+                        if service not in SILENT_SERVICES and not log.strip()):
+        raise StackError(f"containers with an empty log: {silent}")
+
+
+def read_redis(stack: Stack) -> dict[str, str]:
+    """Every key in every database of the tracker's Redis, with its value."""
+    with stack.redis(decode_responses=False) as store:
+        for _ in range(REDIS_ATTEMPTS):
+            if (read := _read_store(store)) is not None:
+                break
+        else:
+            raise StackError("the tracker's Redis changed during every attempt to read it")
+    if not read:
+        raise StackError("the tracker's Redis holds no keys, so scanning it proves nothing")
+    return read
+
+
+def _read_store(store: redis.Redis) -> dict[str, str] | None:
+    """None if a key came or went while reading, so what was read may not be everything."""
+    if any(name != "db0" for name in store.info("keyspace")):
+        raise StackError("the tracker's Redis uses a database besides 0, which the scan doesn't read")
+    size, keys = store.dbsize(), sorted(set(store.scan_iter()))
+    read = {_text(key): _value(store, key) for key in keys}
+    if None in read.values() or not size == len(read) == store.dbsize():
+        return None
+    return read
+
+
+def _value(store: redis.Redis, key: bytes) -> str | None:
+    """A key's whole value as text, field names included. None if the key has gone."""
+    kind = store.type(key).decode()
+    if kind == "none":
+        return None
+    readers = {"string": lambda: [store.get(key)],
+               "hash": lambda: [part for pair in store.hgetall(key).items() for part in pair],
+               "list": lambda: store.lrange(key, 0, -1),
+               "set": lambda: store.smembers(key),
+               "zset": lambda: store.zrange(key, 0, -1)}
+    if kind not in readers:
+        raise StackError(f"the scan can't read a Redis value of type {kind}")
+    parts = [part for part in readers[kind]() if part is not None]
+    return "\n".join(_text(part) for part in parts) if parts else None
+
+
+def _text(raw: bytes) -> str:
+    return raw.decode("utf-8", errors="backslashreplace")
