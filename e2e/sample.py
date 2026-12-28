@@ -5,7 +5,9 @@ import json
 import time
 import urllib.parse
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,7 @@ class Answer:
     process: str | None
     # From connecting until the whole answer was read.
     seconds: float
+    sent: datetime
 
 
 @dataclass(frozen=True)
@@ -93,14 +96,18 @@ def fail(stack: Stack, kind: str) -> Answer:
     return _request(stack, "GET", f"/faults/{kind}/")
 
 
-def visit(stack: Stack, path: str) -> Answer:
-    """An ordinary request, with no case."""
-    return _request(stack, "GET", path)
+def visit(stack: Stack, path: str, *, times: int = 1, address: tuple[str, int] | None = None) -> list[Answer]:
+    """The same ordinary request, with no case, `times` times at once. sample-web's address is looked
+    up first, unless given: that runs a Docker command, which would otherwise set the requests apart."""
+    address = address or stack.address("sample-web", 8000)
+    with ThreadPoolExecutor(max_workers=times) as pool:
+        return list(pool.map(lambda _: _request(stack, "GET", path, address=address), range(times)))
 
 
 def queue(stack: Stack, task: str) -> int:
     """Has sample-web queue one of the tasks records/tasks.py lists by name. It answers 404 to any other."""
-    return visit(stack, f"/tasks/{task}/").status
+    [answer] = visit(stack, f"/tasks/{task}/")
+    return answer.status
 
 
 def log_planted(stack: Stack, service: str, *, message: str, exception: str) -> None:
@@ -119,14 +126,14 @@ def planted_source_line() -> int:
 
 
 def _request(stack: Stack, method: str, target: str, body: str | None = None,
-             headers: Mapping[str, str] | None = None) -> Answer:
-    connection = http.client.HTTPConnection(*stack.address("sample-web", 8000), timeout=REQUEST_SECONDS)
-    started = time.monotonic()
+             headers: Mapping[str, str] | None = None, *, address: tuple[str, int] | None = None) -> Answer:
+    connection = http.client.HTTPConnection(*(address or stack.address("sample-web", 8000)), timeout=REQUEST_SECONDS)
+    started, sent = time.monotonic(), datetime.now(UTC)
     try:
         connection.request(method, target, body, headers or {})
         answer = connection.getresponse()
         answer.read()
-        return Answer(answer.status, answer.getheader(PROCESS_HEADER), time.monotonic() - started)
+        return Answer(answer.status, answer.getheader(PROCESS_HEADER), time.monotonic() - started, sent)
     finally:
         connection.close()
 
