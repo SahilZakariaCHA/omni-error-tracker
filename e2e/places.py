@@ -10,11 +10,14 @@ from dataclasses import dataclass, field
 import psycopg
 import redis
 from psycopg import sql
+from scan import Finding, Value, fake_phi, find, secret
 from stack import Stack, StackError
 
 # Services that finish their work and exit. Two of them print nothing when all is well.
 SILENT_SERVICES = frozenset({"certificates", "keys"})
 SYSTEM_SCHEMAS = ["pg_catalog", "information_schema", "pg_toast"]
+# The only place meant to hold the app keys' hashes.
+KEYS_TABLE = "public.app_keys"
 # A bucket may expire between listing Redis's keys and reading them, so the read starts again.
 REDIS_ATTEMPTS = 5
 
@@ -44,6 +47,22 @@ def read_everything(stack: Stack) -> Everything:
     store = read_redis(stack)
     tables, rows = read_tables(stack)
     return Everything(tables=tables, rows=rows, containers=read_containers(stack), redis=store)
+
+
+def key_hashes(everything: Everything) -> list[Value]:
+    hashes = everything.tables[KEYS_TABLE]["key_hash"].split()
+    return [secret(f"key hash #{number}", text) for number, text in enumerate(hashes, start=1)]
+
+
+def findings(stack: Stack, everything: Everything) -> list[Finding]:
+    """Every fake-PHI value, app key and secret of the run, in every place. The keys' hashes too,
+    in every place but the table that is meant to hold them."""
+    columns = {name for table in everything.tables.values() for name in table}
+    values = [*fake_phi(may_be_stored=columns), *(secret(f"{app} key", key) for app, key in stack.keys.items()),
+              *(secret(name, text) for name, text in stack.secrets.items())]
+    places = everything.places()
+    without_keys_table = {place: text for place, text in places.items() if not place.startswith(f"table {KEYS_TABLE},")}
+    return find(values, places) + find(key_hashes(everything), without_keys_table)
 
 
 def read_tables(stack: Stack) -> tuple[dict[str, dict[str, str]], dict[str, int]]:

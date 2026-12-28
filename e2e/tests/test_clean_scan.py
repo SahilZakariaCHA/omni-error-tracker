@@ -11,7 +11,7 @@ from collections.abc import Mapping
 
 import pytest
 from direct import REPORTS, prepared
-from places import Everything, read_everything
+from places import Everything, findings, key_hashes, read_everything
 from sample import (
     CASES,
     CELERY_CASES,
@@ -22,13 +22,12 @@ from sample import (
     last_event_id,
     send,
 )
-from scan import CONTRACT, Finding, Value, fake_phi, find, secret
+from scan import CONTRACT, fake_phi
 from stack import COUNTERS, DIRECT_APP, SAMPLE_APP, Stack, good_report
 
 TABLES = {"apps", "app_keys", "issues", "events", "issue_hourly_counts", "audit_log", "audit_exports", "alert_rules",
           "alert_log", "django_migrations"}
 LONG_RUNNING = {"receiver", "postgres", "redis", "broker", "sample-web", "sample-worker"}
-KEYS_TABLE = "public.app_keys"
 BUCKET = re.compile(r"omni-error-tracker:rate:v1:\d+\n(?:tokens\n[\d.e+-]+\nat\n[\d.e+-]+|"
                     r"at\n[\d.e+-]+\ntokens\n[\d.e+-]+)")
 
@@ -61,8 +60,10 @@ def send_everything(stack: Stack) -> None:
         assert send(stack, name, page=QUEUE_ROUTE) == 200, name
     answers = {name: stack.post(prepared(name), key=stack.keys[DIRECT_APP]) for name in REPORTS}
 
-    assert {name: (reply.status, reply.body["error"]) for name, reply in answers.items()} == {
-        name: (entry["status"], entry["code"]) for name, entry in REPORTS.items()}
+    # The whole body, so an answer that quotes what was refused fails.
+    assert {name: (reply.status, reply.body) for name, reply in answers.items()} == {
+        name: (entry["status"], {"success": entry["code"] is None, "data": None, "error": entry["code"]})
+        for name, entry in REPORTS.items()}
     expected = expected_events()
     arrived = events_after(stack, newest, expected=expected.total())
     assert Counter((event.error_type, event.route, event.task) for event in arrived) == expected
@@ -77,22 +78,6 @@ def everything(stack: Stack) -> Everything:
     # A bucket expires 11 seconds after its last use, and Redis is read first.
     assert stack.post(good_report(), key=stack.keys[DIRECT_APP]).status == 202
     return read_everything(stack)
-
-
-def key_hashes(everything: Everything) -> list[Value]:
-    hashes = everything.tables[KEYS_TABLE]["key_hash"].split()
-    return [secret(f"key hash #{number}", text) for number, text in enumerate(hashes, start=1)]
-
-
-def findings(stack: Stack, everything: Everything) -> list[Finding]:
-    """Every fake-PHI value, app key and secret of the run, in every place. The keys' hashes too,
-    in every place but the table that is meant to hold them."""
-    columns = {name for table in everything.tables.values() for name in table}
-    values = [*fake_phi(may_be_stored=columns), *(secret(f"{app} key", key) for app, key in stack.keys.items()),
-              *(secret(name, text) for name, text in stack.secrets.items())]
-    places = everything.places()
-    without_keys_table = {place: text for place, text in places.items() if not place.startswith(f"table {KEYS_TABLE},")}
-    return find(values, places) + find(key_hashes(everything), without_keys_table)
 
 
 def test_the_cases_are_the_ones_the_plan_counts() -> None:

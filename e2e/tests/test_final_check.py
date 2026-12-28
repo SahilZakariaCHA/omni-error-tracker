@@ -11,6 +11,7 @@ import pytest
 import stack as stack_module
 from log_checks import SAMPLE_APP
 from omni_error_catcher import sender, transport
+from scan import Finding
 from stack import COUNTERS, Stack, StackError
 
 import conftest
@@ -81,6 +82,14 @@ def test_the_wait_is_longer_than_any_gap_between_a_catchers_attempts() -> None:
     assert stack_module.QUIET_SECONDS > transport.TIMEOUT_SECONDS + max(sender._BACKOFF_SECONDS) * 1.25
 
 
+def test_fake_phi_left_by_any_test_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clean scan's own module runs early, so later tests' traffic is scanned here."""
+    monkeypatch.setattr(conftest, "findings_now", lambda _: [Finding("table events", "a label")])
+
+    with pytest.raises(pytest.fail.Exception, match="table events: a label"):
+        conftest.check_nothing_leaked(SimpleNamespace())
+
+
 def test_the_stack_is_removed_only_after_the_last_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """Through the real `stack` fixture's own code, so leaving out the wait is noticed."""
     done: list[str] = []
@@ -88,7 +97,8 @@ def test_the_stack_is_removed_only_after_the_last_check(monkeypatch: pytest.Monk
     def step(name: str) -> Callable[[], list]:
         return lambda: done.append(name) or []
 
-    steps = ("start", "wait_until_quiet", "log_problems", "finish")
+    steps = ("start", "wait_until_quiet", "log_problems", "scan", "finish")
+    monkeypatch.setattr(conftest, "findings_now", lambda running: running.scan())
     monkeypatch.setattr(Stack, "create", lambda: SimpleNamespace(**{name: step(name) for name in steps}))
     fixture = conftest.stack.__wrapped__()
 
