@@ -128,5 +128,5 @@ The full list is in [`e2e/README.md`](../../e2e/README.md). The main ones:
 - [x] `.venv/bin/pytest` (contract and catcher): 922 passed.
 - [x] `cd tracker && ../.venv/bin/ruff check . ../e2e` and `.venv/bin/ruff check catcher` are clean.
 - [x] Breaks made on purpose in throwaway copies. The stopping test failed for each: the catcher waiting forever at shutdown, the web app or the worker ignoring the stop signal, a report sent again after a restart with the same ID or a new one, and no reports waiting. These were made before the catcher's change.
-- [ ] The full end-to-end run on the final code, three times in a row, which the plan asks for before step 5 is done.
-- [ ] The tracker suite once more before merging: `docker compose up -d --wait postgres redis && (cd tracker && ../.venv/bin/pytest)`.
+- [x] The full end-to-end run on the final code, three times in a row, which the plan asks for before step 5 is done.
+- [x] The tracker suite once more before merging: `docker compose up -d --wait postgres redis && (cd tracker && ../.venv/bin/pytest)`.
