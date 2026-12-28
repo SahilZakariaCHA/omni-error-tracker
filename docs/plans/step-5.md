@@ -226,3 +226,8 @@ Done when the e2e run passes three times in a row from an empty state, both exis
 
 - **C4 is confirmed (phase 4a).** Two tasks that reach one failure through the same three in-app functions give one issue with a count of 2, and each event keeps its own task name. When they share only two, the third frame the fingerprint uses is the task's own function, so the same failure gives two issues. `contract/README.md` still says otherwise until phase 7.
 - **The after-every-test check will read the sample apps' logs too (decided after phase 4a, built in phase 5a).** It will also fail on a catcher warning or a traceback in `sample-web`'s or `sample-worker`'s log. Phases 5b and 6a cause such lines on purpose, so they will declare the lines they expect.
+- **Known limits of the scan (from the phase 5a review), for phase 7's README.** The scan doesn't recognise or read these:
+  - a 5-digit record number on its own. It is found only next to the word before it, as in `patients/12345`, because five digits alone would match ordinary counts and IDs;
+  - a value that was stored and then changed or deleted before the scan. The scan reads each table as it is at that moment, not its history or Postgres's files;
+  - other Postgres databases. It reads only `tracker`, the one the receiver uses;
+  - Redis keys that came and went before the scan. It reads the keys that exist at that moment, and the slow log.
