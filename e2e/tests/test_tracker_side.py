@@ -124,7 +124,7 @@ def test_ports_are_published_on_loopback_only(stack: Stack) -> None:
 def test_the_apps_run_without_root_or_a_writable_image(stack: Stack, service: str) -> None:
     [container] = [container for container in stack.containers() if container.service == service]
 
-    assert container.user not in ("", "0", "root")
+    assert not container.is_root
     assert container.read_only
 
 

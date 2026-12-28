@@ -76,6 +76,11 @@ class Container:
     published_addresses: tuple[str, ...]
     addresses: tuple[str, ...]
 
+    @property
+    def is_root(self) -> bool:
+        """Whether it runs as root. Docker's `user` may name a group too, and empty means root."""
+        return self.user.partition(":")[0] in ("", "0", "root")
+
 
 def compose_command(*arguments: str) -> list[str]:
     return ["docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE), *arguments]

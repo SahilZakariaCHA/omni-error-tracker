@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import stack as stack_module
-from stack import PROJECT, Stack, compose_command, compose_environment
+from stack import PROJECT, Container, Stack, compose_command, compose_environment
 
 
 @pytest.fixture
@@ -55,3 +55,10 @@ def test_private_files_are_only_readable_by_the_person_running_the_tests(unstart
     assert {stat.S_IMODE(path.stat().st_mode) for path in keys} == {0o600}
     assert stat.S_IMODE(unstarted.run_dir.stat().st_mode) == 0o700
     assert unstarted.run_dir.stat().st_uid == os.getuid()
+
+
+@pytest.mark.parametrize(("user", "expected"), [("", True), ("0", True), ("root", True), ("0:0", True),
+                                                ("root:root", True), ("0:10001", True), ("10001:10001", False),
+                                                ("10001", False), ("tracker", False)])
+def test_root_is_recognised_with_or_without_a_group(user: str, expected: bool) -> None:
+    assert Container("id", "receiver", True, user, True, (), ()).is_root is expected
