@@ -16,13 +16,19 @@ def check_logs(stack: Stack) -> None:
         pytest.fail("the receiver's log or sample-app's counters show a fault:\n" + "\n".join(found), pytrace=False)
 
 
+def check_logs_once_quiet(stack: Stack) -> None:
+    """The last check: nothing after it would see a report or a retry that arrives late."""
+    stack.wait_until_quiet()
+    check_logs(stack)
+
+
 @pytest.fixture(scope="session")
 def stack() -> Iterator[Stack]:
     running = Stack.create()
     try:
         running.start()
         yield running
-        check_logs(running)  # for reports that arrived late
+        check_logs_once_quiet(running)
     finally:
         running.finish()
 

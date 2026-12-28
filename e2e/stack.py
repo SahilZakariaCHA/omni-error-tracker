@@ -53,6 +53,9 @@ REQUEST_SECONDS = 20
 PAUSE_LIMIT_SECONDS = 20
 # Docker may show a line slightly after the receiver has answered.
 LOG_SECONDS = 2
+# Longer than a catcher retry takes: its 5-second timeout and a back-off of at most 1.25 seconds.
+QUIET_SECONDS = 7
+QUIET_LIMIT_SECONDS = 30
 COUNTERS = ("scrubbed_count", "invalid_report_count", "app_mismatch_count")
 
 
@@ -337,6 +340,17 @@ class Stack:
         if row is None:
             raise StackError(f"{SAMPLE_APP} has no row in apps")
         return problems(lines, dict(zip(COUNTERS, row, strict=True)), expected_401s=self.expected_401s, pauses=self.pauses)
+
+    def wait_until_quiet(self) -> None:
+        """Returns once the receiver has logged nothing new for QUIET_SECONDS."""
+        started = quiet_since = time.monotonic()
+        seen = self.log("receiver")
+        while time.monotonic() - quiet_since < QUIET_SECONDS:
+            if time.monotonic() - started > QUIET_LIMIT_SECONDS:
+                raise StackError(f"the receiver's log didn't go quiet in {QUIET_LIMIT_SECONDS} s")
+            time.sleep(0.1)
+            if (latest := self.log("receiver")) != seen:
+                seen, quiet_since = latest, time.monotonic()
 
     def container_logs(self) -> dict[str, str]:
         """Each container's whole log by service, one-off and exited ones included (Compose's own
