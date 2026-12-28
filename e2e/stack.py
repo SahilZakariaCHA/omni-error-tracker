@@ -73,6 +73,18 @@ for pid in filter(str.isdigit, os.listdir("/proc")):
         if link in sockets:
             print(pid)
 """
+# Runs inside a sample app. Prints the process ID and start time of the container's first process and
+# each of its children: a process that was replaced has another start time, even if the ID is the same.
+PROCESSES = """
+import os
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        fields = open("/proc/%s/stat" % pid).read().rpartition(")")[2].split()
+    except FileNotFoundError:
+        continue
+    if pid == "1" or fields[1] == "1":
+        print("%s:%s" % (pid, fields[19]))
+"""
 BUILD_SECONDS = 900
 COMMAND_SECONDS = 180
 START_SECONDS = 60
@@ -255,7 +267,17 @@ class Stack:
         except StackError as failed:
             raise ConnectionError("no worker answered the ping") from failed
 
-    # Pausing.
+    # Stopping and pausing the receiver.
+
+    @contextmanager
+    def receiver_stopped(self) -> Iterator[None]:
+        """Stops the receiver for the block, then starts the same container again, whatever the block does."""
+        try:
+            self.compose("stop", "receiver")
+            yield
+        finally:
+            self.compose("start", "receiver")
+            self._wait_until_ready("receiver", self._receiver_is_ready)
 
     @contextmanager
     def receiver_paused(self) -> Iterator[datetime]:
@@ -373,6 +395,13 @@ class Stack:
         if not all(pid.isdigit() for pid in answer):
             raise StackError("couldn't read which of the receiver's workers are connected to Redis")
         return {int(pid) for pid in answer}
+
+    def processes(self, service: str) -> set[str]:
+        """A sample app's own processes. The same set later means that none was restarted."""
+        found = set(self.execute(service, "python", "-c", PROCESSES).split())
+        if len(found) < 2:
+            raise StackError(f"couldn't read {service}'s processes")
+        return found
 
     def execute(self, service: str, *command: str) -> str:
         """Runs a command inside a running container. Its output isn't part of that container's log."""

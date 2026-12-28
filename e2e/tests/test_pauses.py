@@ -1,4 +1,4 @@
-"""The one way to pause the receiver, without Docker: `docker` is replaced by a recorder."""
+"""The one way to pause the receiver, and the one way to stop it, without Docker: `docker` is replaced by a recorder."""
 
 import runpy
 import threading
@@ -121,3 +121,16 @@ def test_a_bad_line_just_before_or_after_a_pause_is_still_found(
         docker.log(*BAD)  # the only line that may be skipped
 
     assert len(unstarted.log_problems()) == found
+
+
+def test_a_stopped_receiver_is_started_again_even_if_the_block_fails(
+        unstarted: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    done: list[tuple[str, ...]] = []
+    monkeypatch.setattr(unstarted, "compose", lambda *arguments: done.append(arguments))
+    monkeypatch.setattr(unstarted, "_wait_until_ready", lambda service, _: done.append(("ready", service)))
+
+    with pytest.raises(ZeroDivisionError), unstarted.receiver_stopped():
+        assert done == [("stop", "receiver")]
+        raise ZeroDivisionError
+
+    assert done[1:] == [("start", "receiver"), ("ready", "receiver")]

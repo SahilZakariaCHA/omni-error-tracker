@@ -66,10 +66,10 @@ def queue_task(request: HttpRequest) -> HttpResponse:
     return HttpResponse("ok")
 
 
-def queue_failing_task(request: HttpRequest, name: str) -> HttpResponse:
-    if name not in tasks.FAILING:
+def queue_named_task(request: HttpRequest, name: str) -> HttpResponse:
+    if name not in tasks.BY_NAME:
         raise Http404
-    tasks.FAILING[name].delay()
+    tasks.BY_NAME[name].delay()
     return HttpResponse("ok")
 
 

@@ -51,6 +51,8 @@ else:
 class Answer:
     status: int
     process: str | None
+    # From connecting until the whole answer was read.
+    seconds: float
 
 
 @dataclass(frozen=True)
@@ -91,9 +93,14 @@ def fail(stack: Stack, kind: str) -> Answer:
     return _request(stack, "GET", f"/faults/{kind}/")
 
 
+def visit(stack: Stack, path: str) -> Answer:
+    """An ordinary request, with no case."""
+    return _request(stack, "GET", path)
+
+
 def queue(stack: Stack, task: str) -> int:
-    """Has sample-web queue one of the failing tasks in records/tasks.py. It answers 404 to any other."""
-    return _request(stack, "GET", f"/tasks/{task}/").status
+    """Has sample-web queue one of the tasks records/tasks.py lists by name. It answers 404 to any other."""
+    return visit(stack, f"/tasks/{task}/").status
 
 
 def log_planted(stack: Stack, service: str, *, message: str, exception: str) -> None:
@@ -114,11 +121,12 @@ def planted_source_line() -> int:
 def _request(stack: Stack, method: str, target: str, body: str | None = None,
              headers: Mapping[str, str] | None = None) -> Answer:
     connection = http.client.HTTPConnection(*stack.address("sample-web", 8000), timeout=REQUEST_SECONDS)
+    started = time.monotonic()
     try:
         connection.request(method, target, body, headers or {})
         answer = connection.getresponse()
         answer.read()
-        return Answer(answer.status, answer.getheader(PROCESS_HEADER))
+        return Answer(answer.status, answer.getheader(PROCESS_HEADER), time.monotonic() - started)
     finally:
         connection.close()
 

@@ -17,7 +17,8 @@ def fail_elsewhere(error: Exception) -> None:
 
 def fail_slowly() -> None:
     time.sleep(HOLD_SECONDS)
-    raise ValueError
+    # Text of its own, so that a catcher warning that repeated it would show (test_receiver_down.py).
+    raise ValueError("the held error's text")
 
 
 def fail_while_paused() -> None:
