@@ -1,11 +1,15 @@
 """Retry, pause, queue and shutdown rules, with a scripted transport and no real waiting."""
 
+import io
 import logging
+import os
 import threading
+import time
 from collections.abc import Callable
 
 import pytest
 from mock_receiver import wait_until
+from omni_error_catcher.capture import SHUTDOWN_FLUSH_SECONDS
 from omni_error_catcher.sender import DROP_WARNING_SECONDS, QUEUE_LIMIT, Sender
 from omni_error_catcher.transport import Answer
 
@@ -251,3 +255,182 @@ def test_flush_is_final() -> None:
     sender.submit(ITEM)
     assert sender.flush(5)
     assert len(transport.sent) == 1
+
+
+# At shutdown: reports still waiting when the flush runs out of time.
+
+UNSENT = "Omni error catcher: %d report(s) not sent before shutdown."
+
+
+def stuck(items: int) -> tuple[FakeTransport, Sender]:
+    """A sender whose first report never gets an answer, with the rest queued behind it."""
+    transport = FakeTransport()
+    transport.gate.clear()
+    sender = make(transport)
+    for _ in range(items):
+        assert sender.submit(ITEM)
+    wait_until(lambda: len(transport.sent) == 1)
+    return transport, sender
+
+
+def test_reports_waiting_when_the_flush_runs_out_are_counted_in_one_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transport, sender = stuck(3)
+    assert sender.flush(0.05) is False
+    # The one being sent, and the two behind it.
+    assert [(r.name, r.levelno, r.msg, r.args) for r in caplog.records] == [
+        ("omni_error_catcher", logging.WARNING, UNSENT, (3,))
+    ]
+    transport.gate.set()
+
+
+def test_a_second_flush_does_not_warn_again(caplog: pytest.LogCaptureFixture) -> None:
+    """Celery's main process flushes on its shutdown signal and again through atexit."""
+    transport, sender = stuck(2)
+    assert sender.flush(0.05) is False
+    assert sender.flush(0.05) is False
+    transport.answers = [Answer(400)] * 2
+    transport.gate.set()
+    assert sender.flush(5)
+    assert [r.msg for r in caplog.records] == [UNSENT]
+
+
+def test_only_reports_still_waiting_are_counted(caplog: pytest.LogCaptureFixture) -> None:
+    """Not one that was sent, nor one that already had its own warning."""
+    transport = FakeTransport(Answer(202), Answer(400))
+    sender = make(transport)
+    sender.submit(ITEM)
+    sender.submit(ITEM)
+    wait_until(lambda: len(caplog.records) == 1)
+    transport.gate.clear()
+    sender.submit(ITEM)
+    assert sender.flush(0.05) is False
+    assert [r.args for r in caplog.records] == [(1, 400), (1,)]
+    transport.gate.set()
+
+
+def test_a_clean_shutdown_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    run(items=5)
+    assert make(FakeTransport()).flush(5)
+    assert caplog.records == []
+
+
+def test_the_warning_fits_inside_the_shutdown_limit(caplog: pytest.LogCaptureFixture) -> None:
+    transport, sender = stuck(1)
+    started = time.monotonic()
+    assert sender.flush(SHUTDOWN_FLUSH_SECONDS) is False
+    assert time.monotonic() - started <= SHUTDOWN_FLUSH_SECONDS
+    assert len(caplog.records) == 1
+    transport.gate.set()
+
+
+class BrokenHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        raise ValueError("closed")
+
+
+def closed_handler() -> logging.Handler:
+    stream = io.StringIO()
+    stream.close()
+    return logging.StreamHandler(stream)
+
+
+@pytest.mark.parametrize("new_handler", [BrokenHandler, closed_handler])
+def test_logging_that_is_closed_or_broken_never_stops_shutdown(
+    new_handler: Callable[[], logging.Handler],
+) -> None:
+    logger, handler = logging.getLogger("omni_error_catcher"), new_handler()
+    transport, sender = stuck(1)
+    logger.addHandler(handler)
+    try:
+        assert sender.flush(0.05) is False
+    finally:
+        logger.removeHandler(handler)
+        transport.gate.set()
+
+
+def test_reports_are_counted_when_no_thread_could_start(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    sender = make(FakeTransport())
+    sender.submit(ITEM)
+    sender.submit(ITEM)
+    assert sender.flush(0.05) is False
+    assert [r.args for r in caplog.records] == [(2,)]
+
+
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+def test_a_forked_process_counts_only_its_own_reports(caplog: pytest.LogCaptureFixture) -> None:
+    transport, sender = stuck(3)
+    pid = os.fork()
+    if pid == 0:
+        try:
+            caplog.clear()
+            sender.submit(ITEM)
+            sender.flush(0.05)
+            os._exit(0 if [r.args for r in caplog.records] == [(1,)] else 1)
+        finally:
+            os._exit(2)
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+    assert sender.flush(0.05) is False
+    assert [r.args for r in caplog.records] == [(3,)]
+    transport.gate.set()
+
+
+@pytest.mark.parametrize(
+    ("answer", "lost"), [(DOWN, 3), (Answer(503), 3), (Answer(429, "60"), 3), (Answer(401), 2)]
+)
+def test_reports_abandoned_during_the_flush_are_counted_too(
+    answer: Answer, lost: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Even if a warning about drops came less than 5 minutes ago. A refused key has its own."""
+    transport = FakeTransport(Answer(400), answer)
+    sender = make(transport)
+    sender.submit(ITEM)
+    wait_until(lambda: len(caplog.records) == 1)
+    for _ in range(3):
+        sender.submit(ITEM)
+    wait_until(lambda: len(transport.sent) == 2)
+    assert sender.flush(5)
+    assert [r.args for r in caplog.records if r.msg == UNSENT] == [(lost,)]
+    assert len(transport.sent) == 2
+
+
+def test_a_report_queued_behind_the_flush_is_counted(caplog: pytest.LogCaptureFixture) -> None:
+    """Another thread's, queued after flush() began. Nothing waits for it."""
+    late, held = [ITEM], threading.Event()
+
+    def encode(item: bytes) -> bytes:
+        if late:
+            wait_until(lambda: sender._state.queue.qsize() == 1)  # flush() has queued its marker
+            sender.submit(late.pop())
+        else:
+            assert held.wait(10)
+        return item
+
+    sender = make(FakeTransport(), encode=encode)
+    sender.submit(ITEM)
+    assert sender.flush(5)
+    assert [r.args for r in caplog.records] == [(1,)]
+    held.set()
+
+
+def test_a_flush_that_lost_nothing_does_not_silence_the_next(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transport = FakeTransport(Answer(401))
+    sender = make(transport)
+    sender.submit(ITEM)
+    wait_until(lambda: len(caplog.records) == 1)
+    assert sender.flush(5)
+    transport.gate.clear()
+    sender.submit(ITEM)
+    sender.submit(ITEM)
+    assert sender.flush(0.05) is False
+    assert [r.args for r in caplog.records] == [(300,), (2,)]
+    transport.gate.set()

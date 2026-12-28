@@ -40,3 +40,10 @@ def log(name: str) -> None:
 
 # Seen by the test to know the worker is ready.
 logging.getLogger("celery").setLevel(logging.INFO)
+
+
+@app.task(name="records.tasks.log_three_then_fail")
+def log_three_then_fail(name: str) -> None:
+    for _ in range(3):
+        log(name)
+    raise ValueError(name)

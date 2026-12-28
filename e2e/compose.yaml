@@ -1,0 +1,204 @@
+# The end-to-end stack (step 5). stack.py runs it: it makes the certificates and secrets, and
+# starts things in order. The root compose.yaml is the development database, and is separate.
+name: omni-error-tracker-e2e
+
+x-tracker: &tracker
+  image: omni-error-tracker-e2e-tracker
+  pull_policy: never
+  networks: [tracker]
+  volumes:
+    - ${E2E_RUN_DIR:?}/ca.crt:/run/tls/ca.crt:ro
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-tracker-environment: &tracker-environment
+  DJANGO_SETTINGS_MODULE: config.settings.base
+  DJANGO_SECRET_KEY: ${E2E_DJANGO_SECRET_KEY:?}
+  KEY_HASH_SECRET: ${E2E_KEY_HASH_SECRET:?}
+  TRACKER_DB_HOST: postgres
+  TRACKER_DB_USER: tracker_owner
+  TRACKER_DB_PASSWORD: ${E2E_OWNER_PASSWORD:?}
+  TRACKER_DB_SSLMODE: verify-full
+  PGSSLROOTCERT: /run/tls/ca.crt
+
+# A stand-in for an Omni app: one image, run as a web server and as a Celery worker.
+x-sample: &sample
+  image: omni-error-tracker-e2e-sample
+  pull_policy: never
+  # Docker's default, stated because test_stopping.py measures against it. After this Docker kills the app.
+  stop_grace_period: 10s
+  environment:
+    DJANGO_SETTINGS_MODULE: sample_site.settings
+    SAMPLE_SECRET_KEY: ${E2E_SAMPLE_SECRET_KEY:?}
+    SAMPLE_CASES: /run/cases/catcher_inputs.json
+    SAMPLE_BROKER_URL: redis://broker:6379/0
+    OMNI_ERROR_ENABLED: "true"
+    # Plain HTTP: allowed only because the environment is development and the address private.
+    OMNI_ERROR_URL: http://receiver:8000
+    # Made by the keys step, so it is empty until then, and the app starts after that.
+    OMNI_ERROR_KEY: ${E2E_SAMPLE_KEY?}
+    OMNI_ERROR_APP: sample-app
+    OMNI_ERROR_ENVIRONMENT: development
+  # The network apps send from, and the sample app's own. Postgres and the tracker's Redis are on neither.
+  networks: [ingest, broker]
+  volumes:
+    # The fake PHI is mounted, never part of the image.
+    - ../contract/v1/fixtures/fake_phi/catcher_inputs.json:/run/cases/catcher_inputs.json:ro
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    image: postgres:18.7
+    command:
+      - postgres
+      - -cssl=on
+      - -cssl_cert_file=/tls/postgres.crt
+      - -cssl_key_file=/tls/postgres.key
+      - -chba_file=/etc/postgresql/pg_hba.conf
+      # Its log keeps an error's own line, but not the failed statement or the DETAIL that quotes
+      # the row: both can hold stored values. Production needs the same two settings (step 10).
+      - -clog_min_error_statement=panic
+      - -clog_error_verbosity=terse
+    environment:
+      POSTGRES_PASSWORD: ${E2E_ADMIN_PASSWORD:?}
+      E2E_OWNER_PASSWORD: ${E2E_OWNER_PASSWORD:?}
+      E2E_RECEIVER_PASSWORD: ${E2E_RECEIVER_PASSWORD:?}
+    ports: ["127.0.0.1::5432"]
+    networks: [tracker]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - tls:/tls:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ../docker/postgres/init/01-roles.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
+      - ./postgres/02-e2e-roles.sql:/docker-entrypoint-initdb.d/02-e2e-roles.sql:ro
+    healthcheck:
+      # Over TCP: while the init files run, the server listens on its socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "tracker"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  redis:
+    image: redis:8.4.10
+    # Rate-limit buckets only, over TLS only: "--port 0" turns the plain port off.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--port", "0", "--tls-port", "6379",
+              "--tls-cert-file", "/tls/redis.crt", "--tls-key-file", "/tls/redis.key",
+              "--tls-auth-clients", "no", "--requirepass", "${E2E_REDIS_PASSWORD:?}"]
+    environment:
+      REDISCLI_AUTH: ${E2E_REDIS_PASSWORD:?}
+    ports: ["127.0.0.1::6379"]
+    networks: [tracker]
+    volumes:
+      - tls:/tls:ro
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --tls --cacert /tls/ca.crt ping | grep -q PONG"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  receiver:
+    <<: *tracker
+    build:
+      context: ..
+      dockerfile: docker/receiver/Dockerfile
+    environment:
+      <<: *tracker-environment
+      DJANGO_SETTINGS_MODULE: config.settings.receiver
+      TRACKER_DB_USER: tracker_receiver
+      TRACKER_DB_PASSWORD: ${E2E_RECEIVER_PASSWORD:?}
+      RECEIVER_REDIS_URL: rediss://:${E2E_REDIS_PASSWORD:?}@redis:6379/0?ssl_ca_certs=/run/tls/ca.crt
+    ports: ["127.0.0.1::8000"]
+    # "ingest" is the network apps send from. Postgres and Redis aren't on it.
+    networks: [tracker, ingest]
+
+  # Django under gunicorn, with the catcher installed.
+  sample-web:
+    <<: *sample
+    build:
+      context: ..
+      dockerfile: e2e/sample_app/Dockerfile
+    ports: ["127.0.0.1::8000"]
+
+  # The same app's Celery worker, with prefork, the kind the catcher supports.
+  sample-worker:
+    <<: *sample
+    # --quiet leaves out the start-up banner, which at log level INFO lists every task by name. Celery only takes it
+    # before the subcommand.
+    command: ["celery", "--quiet", "-A", "sample_site", "worker", "--pool", "prefork", "--concurrency", "2"]
+
+  # The sample app's own broker. Task arguments hold fake PHI and pass through it, as in any
+  # Celery app, so it is never the tracker's Redis. No port is published and nothing is saved.
+  broker:
+    image: redis:8.4.10
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks: [broker]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  # One-off containers, run in this order by stack.py and kept so their logs can be read.
+
+  certificates:
+    # Postgres and Redis refuse a key they don't own or that others can read.
+    image: postgres:18.7
+    profiles: [setup]
+    user: root
+    network_mode: none
+    entrypoint: ["sh", "-euc"]
+    # 999 is both images' own user (postgres, redis).
+    command:
+      - |
+        install -o 999 -g 999 -m 0600 /run/made/postgres.key /run/made/redis.key /tls/
+        install -m 0644 /run/made/postgres.crt /run/made/redis.crt /run/made/ca.crt /tls/
+    volumes:
+      - ${E2E_RUN_DIR:?}:/run/made:ro
+      - tls:/tls
+    # Covers the image's own volume, which would otherwise be made and left empty.
+    tmpfs: [/var/lib/postgresql]
+
+  migrate:
+    <<: *tracker
+    profiles: [setup]
+    environment: *tracker-environment
+    command: ["python", "manage.py", "migrate", "--no-input"]
+
+  secure-database:
+    <<: *tracker
+    profiles: [setup]
+    environment:
+      <<: *tracker-environment
+      TRACKER_ADMIN_USER: postgres
+      TRACKER_ADMIN_PASSWORD: ${E2E_ADMIN_PASSWORD:?}
+    command: ["python", "manage.py", "secure_database"]
+
+  keys:
+    <<: *tracker
+    profiles: [setup]
+    # The person running the tests, so the file it writes is theirs alone.
+    user: ${E2E_USER:?}
+    environment:
+      <<: *tracker-environment
+      PYTHONPATH: /srv/tracker
+    command: ["python", "/e2e/make_keys.py", "/run/keys/keys.json", "sample-app", "old-catcher"]
+    volumes:
+      - ${E2E_RUN_DIR:?}/ca.crt:/run/tls/ca.crt:ro
+      - ${E2E_RUN_DIR:?}/keys:/run/keys
+      - ./make_keys.py:/e2e/make_keys.py:ro
+
+networks:
+  tracker:
+  ingest:
+  broker:
+
+volumes:
+  pgdata:
+  tls:

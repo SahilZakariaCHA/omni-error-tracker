@@ -25,13 +25,13 @@ Not every app runs on AWS: some run on Railway. Which ones is not yet listed. An
 | Private network link | A VPN or private tunnel from Railway into the VPC, keeping the ALB internal. Most work, and depends on what Railway supports |
 | Move those apps to AWS | Keeps everything internal, but is outside this project's scope |
 
-The catcher needs no change for any option: it only needs a reachable HTTPS origin in `OMNI_ERROR_URL`. Reports carry no PHI by design and travel encrypted, but compliance should confirm that a public ingest endpoint is acceptable. The rest of this document calls it "the receiver's ALB", which may be internal or public.
+The catcher needs no change for any option: it only needs a reachable HTTPS origin in `OMNI_ERROR_URL`. Reports are designed to carry no PHI, though names in code are a known gap (section 6), and they travel encrypted. Compliance should confirm that a public ingest endpoint is acceptable. The rest of this document calls it "the receiver's ALB", which may be internal or public.
 
 ---
 
 ## 1. System overview
 
-The Python catcher runs inside every Django app and Celery worker. It sends v1 reports over HTTPS to the receiver. The receiver checks the key, validates and scrubs the report, and saves it in one Postgres transaction. Celery jobs roll up counts, detect spikes, send alerts, clean up old reports and export the audit log. Staff sign in through Identity to use the screens. Every view and change they make is written to the audit log.
+The Python catcher runs inside every Django app and Celery worker. It sends v1 reports over HTTPS to the receiver. In the local end-to-end run, the catcher uses HTTP only because the environment is `development` and the address is private. Staging and production refuse anything but HTTPS. The receiver checks the key, validates and scrubs the report, and saves it in one Postgres transaction. Celery jobs roll up counts, detect spikes, send alerts, clean up old reports and export the audit log. Staff sign in through Identity to use the screens. Every view and change they make is written to the audit log.
 
 ```mermaid
 flowchart LR
@@ -319,7 +319,7 @@ The unique (issue, kind, window_start) constraint on `alert_log` ensures that tw
 
 | Component | Controls to check | Evidence |
 |---|---|---|
-| Catcher (Python, fixed) | v1 fields only; scrubs before sending; TLS 1.2+; key from environment variables | Step 2 tests, fake-PHI run against the real receiver |
+| Catcher (Python, fixed) | v1 fields only; scrubs before sending; TLS 1.2+; key from environment variables | Step 2 tests, TLS included; step 5 fake-PHI run against the real receiver, over HTTP (its limits: e2e/README.md) |
 | JS catcher (step 11) | Same v1 contract; no key in the browser; no messages, URLs or session data | Its own fake-PHI tests |
 | Receiver | TLS at ALB and to tasks; key hashed, constant-time compare; uniform 401; rate limit; second scrub; logs without values; least-privilege DB role | Step 4 tests, log review |
 | Postgres | KMS encryption at rest; TLS with verification; security group only from tracker services; separate roles (receiver, screens, Celery, cleanup, migration, read-only); no audit update or delete | Hosting option checklist from postgres-hosting.md |
@@ -330,8 +330,9 @@ The unique (issue, kind, window_start) constraint on `alert_log` ensures that tw
 | Terraform and AWS | Private subnets; least-privilege IAM per ECS service; secrets in Secrets Manager or SSM; customer managed KMS keys; services covered by the AWS BAA | IT review |
 | Backups and exports | Backups per hosting option; quarterly restore test; Object Lock export with restore test | Restore drill records |
 | Logs (CloudWatch, ALB) | No submitted values, keys or bodies; retention set; access limited | Log sampling with fake PHI |
+| Apps' own logs | Django, Celery and `logger.exception` can write an error's text to an app's own CloudWatch log. This project neither causes nor prevents that | Compliance decision in step 9 |
 | Retention | Event period confirmed; cleanup scope tested; audit log 6 years | Compliance sign-off |
-| End to end | Fake-PHI errors raised in a sample app, then checked in the catcher output, database, screens, emails and logs | Step 9 test run |
+| End to end | Fake-PHI errors raised in a sample app, then checked in the catcher output, database, screens, emails and logs | Step 5 run for the database, Redis and container logs; step 9 run for screens and emails |
 | Known gap | Patient names in class, function, file or task names can't be caught. See the contract | Compliance acceptance recorded |
 | Sign-off | Written checklist reviewed with the compliance owner | Signed checklist kept as documentation |
 
@@ -367,11 +368,22 @@ The unique (issue, kind, window_start) constraint on `alert_log` ensures that tw
 
 | Environment | Purpose |
 |---|---|
-| Development | Local Docker Compose on WSL (step 5): sample app, receiver, screens, Postgres at the same major version as production, Redis |
+| Development | Local Docker Compose on WSL (step 5, `e2e/`): sample app and worker, receiver, Postgres at the same major version as production, Redis. The screens join in step 8 |
 | Staging | Tests the tracker itself, with fake data only |
 | Production | The real tracker |
 
 **Open decision:** does the production tracker receive reports from apps' staging environments as well as their production environments? The contract's `environment` field and per-environment keys suggest yes. **Recommendation:** yes, with alerts for production only.
+
+### Settings from the end-to-end run (for step 10)
+
+- **gunicorn's address.** `tracker/gunicorn.conf.py` sets no `bind`, so in a container gunicorn would listen only on 127.0.0.1. Pass `--bind 0.0.0.0:8000`, as `docker/receiver/Dockerfile` does.
+- **gunicorn's admin socket.** gunicorn 27.0.1 opens a control socket by default, which can change the number of workers, reload or shut down. Nothing here uses it, and the receiver's user has no home folder to put it in. Pass `--no-control-socket`, as the Dockerfile does. If the task definition replaces the image's command, it must repeat both options.
+- **The receiver's image isn't reproducible yet.** `docker/receiver/Dockerfile` pins its base image by tag, and `tracker/requirements.txt` pins only direct packages. Pin the image by digest, and install from a lock file with hashes.
+- **Postgres's own log.** Set both of these, as `e2e/compose.yaml` does:
+  - `log_min_error_statement = panic`, because by default Postgres logs the full text of a failed statement, which can include stored values or a key hash;
+  - `log_error_verbosity = terse`, because constraint errors add DETAIL lines that quote the row ("Failing row contains …", "Key (…)=(…) already exists").
+
+  They don't cover everything. Type errors, such as "invalid input syntax", quote the value in the main message, which neither setting removes.
 
 ### Pilot (step 10, proposal)
 
@@ -383,7 +395,8 @@ The unique (issue, kind, window_start) constraint on `alert_log` ensures that tw
   - no fake PHI is found;
   - no measurable latency change;
   - no unexplained 401s or 400s;
-  - `scrubbed_count` is zero or explained.
+  - `scrubbed_count` is zero or explained;
+  - no growth in memory, threads or connections while the receiver is unreachable. The end-to-end run doesn't measure this.
 
 ### Rollout (step 11)
 

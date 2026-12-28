@@ -1,6 +1,7 @@
 """The catcher inside real gunicorn and Celery prefork processes."""
 
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -14,6 +15,8 @@ from mock_receiver import Answer, MockReceiver, wait_until
 
 TESTS = Path(__file__).resolve().parent
 BIN = Path(sys.executable).parent
+CELERY = [str(BIN / "celery"), "-A", "server_celery", "worker", "--pool", "prefork"]
+CELERY += ["--concurrency", "2", "--without-mingle", "--without-gossip", "--without-heartbeat"]
 
 
 @pytest.fixture
@@ -117,13 +120,62 @@ def test_reports_queued_at_shutdown_are_sent(
     assert len(receiver.received) == 4
 
 
+def unsent_at_shutdown(output: str) -> list[int]:
+    """What each process says it couldn't send. Any other line of the catcher's is an error."""
+    lines = [line for line in output.splitlines() if "Omni error catcher" in line]
+    found = [
+        re.fullmatch(r"Omni error catcher: (\d+) report\(s\) not sent before shutdown\.", line)
+        for line in lines
+    ]
+    assert all(found), lines
+    return [int(match[1]) for match in found if match]
+
+
+def test_gunicorn_workers_log_what_they_could_not_send(
+    server_env: dict[str, str], receiver: MockReceiver
+) -> None:
+    receiver.default = Answer(delay=30)
+    port = free_port()
+    command = [str(BIN / "gunicorn"), "server_wsgi:application", "--bind", f"127.0.0.1:{port}"]
+    process = subprocess.Popen(
+        command + ["--workers", "2", "--log-level", "warning"],
+        env=server_env, cwd=TESTS, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        wait_until(lambda: _answers(f"http://127.0.0.1:{port}"), timeout=20)
+        for _ in range(5):
+            assert get(f"http://127.0.0.1:{port}/fail/") == 500
+    finally:
+        process.send_signal(signal.SIGTERM)
+        _, output = process.communicate(timeout=20)
+    assert process.returncode == 0
+    assert sum(unsent_at_shutdown(output)) == 5
+
+
+def test_celery_pool_processes_log_what_they_could_not_send(
+    server_env: dict[str, str], receiver: MockReceiver, tmp_path: Path
+) -> None:
+    receiver.default = Answer(delay=30)
+    env = {**server_env, "TEST_BROKER_FOLDER": str(tmp_path)}
+    process = subprocess.Popen(
+        CELERY, env=env, cwd=TESTS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
+    script = "import server_celery as s; s.log_three_then_fail.delay('Jane Testpatient')"
+    try:
+        subprocess.run([sys.executable, "-c", script], env=env, cwd=TESTS, check=True, timeout=60)
+        receiver.wait_for(1, timeout=40)  # The worker finishes the task before it stops.
+    finally:
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=30)
+    assert process.returncode == 0
+    assert sum(unsent_at_shutdown(output)) == 4
+
+
 @pytest.fixture
 def celery_worker(server_env: dict[str, str], tmp_path: Path) -> Iterator[dict[str, str]]:
     env = {**server_env, "TEST_BROKER_FOLDER": str(tmp_path)}
-    command = [str(BIN / "celery"), "-A", "server_celery", "worker", "--pool", "prefork"]
-    command += ["--concurrency", "2", "--without-mingle", "--without-gossip", "--without-heartbeat"]
     process = subprocess.Popen(
-        command, env=env, cwd=TESTS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        CELERY, env=env, cwd=TESTS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
     try:
         yield env
