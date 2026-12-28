@@ -6,7 +6,7 @@ Branch `step-5-end-to-end`, not merged yet. It starts from `5d5615a` (step 4 mer
 
 Runs the catcher (step 2) and the receiver (step 4) together for the first time, in Docker Compose: a sample Django app and Celery worker, the receiver under gunicorn, and Postgres and Redis over TLS. The tests check that real errors arrive, are grouped correctly and are stored once, that a scan finds none of the fixtures' fake PHI (known gaps left out), and that both apps keep working while the receiver is down.
 
-Nothing in the catcher's or receiver's code changed. The run found no bug in either.
+One change to the catcher came out of it: reports lost at shutdown are now logged. The receiver's code didn't change, and neither did the contract.
 
 A clean scan means that the fake values weren't found in the places scanned. It isn't proof that patient data can never reach the tracker.
 
@@ -14,7 +14,7 @@ Full documentation, including what isn't tested: [`e2e/README.md`](../../e2e/REA
 
 ## Commits
 
-This document and the other phase 7 docs are in the commit after these.
+The last update to this document is in the commit after these.
 
 | Commit | Subject |
 |---|---|
@@ -58,12 +58,22 @@ This document and the other phase 7 docs are in the commit after these.
 | `98826c1` | test: check both apps stop cleanly with reports waiting |
 | `ad4a3f2` | test: check each stop's own log lines, and which errors a pause stored |
 | `91b7961` | docs: record what the outage tests cover and don't |
+| `1033a4a` | docs: document the step 5 end-to-end run |
+| `4382b58` | fix: log reports lost at shutdown |
+| `f334482` | fix: keep the end-to-end run's secrets out of pytest's output, and leave links in /tmp alone |
+| `1cce495` | fix: let only the source folders into the image builds |
+| `409fae3` | docs: note for step 10 that the receiver's image isn't reproducible yet |
+| `741bcdd` | fix: count reports queued behind the flush, and keep counting after one that lost nothing |
+| `a7c41b0` | fix: run the last leak scan even if the last log check fails |
+| `55cd686` | fix: don't blame the receiver when a sample app's log is empty |
+| `96777ef` | refactor: define the end-to-end tests' shared constants once |
 
 ## What's in it
 
 | Path | Purpose |
 |---|---|
-| `docker/receiver/Dockerfile`, `.dockerignore` | The receiver's image. It runs without root, and also runs the migrations and admin commands |
+| `catcher/src/omni_error_catcher/sender.py` | One warning per process with the number of reports not sent before shutdown |
+| `docker/receiver/Dockerfile`, `.dockerignore` | The receiver's image. It runs without root, and also runs the migrations and admin commands. Only the source folders can enter a build |
 | `e2e/compose.yaml` | The stack, with its own project name, networks and volumes |
 | `e2e/sample_app/` | The sample Django app and Celery worker, with the catcher installed as a real app would |
 | `e2e/stack.py` | Starts, reaches, pauses and removes the stack. Makes its certificates and secrets for each run |
@@ -79,20 +89,20 @@ This document and the other phase 7 docs are in the commit after these.
 - **Counters:** 35 unscrubbed receiver fixtures get the contract's answers and are counted once each. The sample app's own counters stay at 0.
 - **Fake PHI:** a scan of every table except Postgres's own, every container log, the tracker's Redis and the containers' temp files found none of the fixtures' values (known gaps left out), app keys or run secrets. It does find 20 values planted on purpose.
 - **Receiver stopped or paused:** pages and tasks took under 1 second each, and their medians were at most 0.25 seconds above normal.
-- **Stopping with reports waiting:** both apps exited with code 0 inside Docker's 10-second limit, and no report was stored twice.
+- **Stopping with reports waiting:** both apps exited with code 0 inside Docker's 10-second limit, and no report was stored twice. Every process logged how many reports it couldn't send, and in each app the counts added up to the 5 errors raised.
 
-From the last four runs. The test prints the stored and lost figures but doesn't require them.
+From the runs on 2026-12-28. The test requires the last column, but only prints the stored and lost figures. A report being sent when the app stops counts as not sent, but may still arrive. That is why 5 were logged and 3 lost.
 
-| App | Time to stop | Errors raised | Stored | Lost |
-|---|---|---|---|---|
-| `sample-web` | 2.7–2.8 s | 5 | 2 | 3 |
-| `sample-worker` | 4.0–4.7 s | 5 | 2 | 3 |
+| App | Time to stop | Errors raised | Stored | Lost | Logged as not sent |
+|---|---|---|---|---|---|
+| `sample-web` | 2.6–2.8 s | 5 | 2 | 3 | 5, from two processes |
+| `sample-worker` | 3.9–4.7 s | 5 | 2 | 3 | 5, from two processes |
 
 ## Changes to earlier docs
 
 - `contract/README.md`: two tasks that reach the same failure are one issue only if they share their top 3 in-app frames. The fingerprint rules didn't change.
-- `catcher/README.md`: reports waiting at shutdown can be lost without a log line if the receiver isn't answering.
-- `docs/build-plan.md`, `docs/design/system-design.md`, `tracker/README.md`: where HTTP is used and why, and the settings for step 10.
+- `catcher/README.md`: the warning for reports lost at shutdown, and that the catcher's warnings need a log handler in the app.
+- `docs/build-plan.md`, `docs/design/system-design.md`, `tracker/README.md`: where HTTP is used and why, and the settings for step 10. The system design also notes that the receiver's image isn't reproducible yet.
 
 ## Known limits
 
@@ -103,20 +113,20 @@ The full list is in [`e2e/README.md`](../../e2e/README.md). The main ones:
 - **Five tables are still empty**, so the scan is no evidence about them: `audit_log`, `audit_exports`, `alert_log`, `alert_rules` and `issue_hourly_counts`.
 - **The scan reads what exists at that moment**, not a table's history, and doesn't recognise every form of a value.
 - **The catcher uses HTTP here**, so this run doesn't test its TLS. In the local end-to-end run, the catcher uses HTTP only because the environment is `development` and the address is private. Staging and production refuse anything but HTTPS.
+- **The catcher's warnings need a log handler.** With Django's default `LOGGING`, nothing shows them once the catcher has started.
 - **Leaks of memory, threads or connections during a long outage aren't measured.**
 
 ## Waiting on other steps
 
-- **Decision:** whether the catcher should log reports lost at shutdown. It would be a separate `fix:`.
 - **Step 9:** the apps' own CloudWatch logs, and names in code.
-- **Step 10:** `--bind`, `--no-control-socket` and the two settings for Postgres's log (system design, section 7). Watch memory, threads and connections in the pilot.
+- **Step 10:** `--bind`, `--no-control-socket` and the two settings for Postgres's log (system design, section 7). Pin the receiver's base image by digest and its packages with hashes. Watch memory, threads and connections in the pilot.
 
 ## Test plan
 
-- [x] `cd e2e && ../.venv/bin/pytest`: 396 passed in 9 min 2 s, on 2026-12-28.
-- [x] The stopping test (phase 6b): passed 3 more times in a row on its own.
-- [x] `.venv/bin/pytest` (contract and catcher): 905 passed.
-- [x] `cd tracker && ../.venv/bin/ruff check . ../e2e` is clean.
-- [x] Breaks made on purpose in throwaway copies. The stopping test failed for each: the catcher waiting forever at shutdown, the web app or the worker ignoring the stop signal, a report sent again after a restart with the same ID or a new one, and no reports waiting.
-- [ ] The full end-to-end run three times in a row, which the plan asks for before step 5 is done.
+- [x] `cd e2e && ../.venv/bin/pytest`: 396 passed in 9 min 2 s, on 2026-12-28. That was before the commits from `4382b58` on, and there are now 399 tests.
+- [x] The stopping test (phase 6b) passed on its own on the final code.
+- [x] `.venv/bin/pytest` (contract and catcher): 922 passed.
+- [x] `cd tracker && ../.venv/bin/ruff check . ../e2e` and `.venv/bin/ruff check catcher` are clean.
+- [x] Breaks made on purpose in throwaway copies. The stopping test failed for each: the catcher waiting forever at shutdown, the web app or the worker ignoring the stop signal, a report sent again after a restart with the same ID or a new one, and no reports waiting. These were made before the catcher's change.
+- [ ] The full end-to-end run on the final code, three times in a row, which the plan asks for before step 5 is done.
 - [ ] The tracker suite once more before merging: `docker compose up -d --wait postgres redis && (cd tracker && ../.venv/bin/pytest)`.
