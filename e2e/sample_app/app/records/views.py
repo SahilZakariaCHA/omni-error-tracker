@@ -4,6 +4,7 @@ import importlib.util
 
 from billing import services
 from celery import current_app
+from django.core.exceptions import BadRequest
 from django.http import Http404, HttpRequest, HttpResponse
 
 from records import cases, faults, imports, lookup, models, tasks
@@ -24,7 +25,7 @@ def patients(request: HttpRequest) -> HttpResponse:
             lookup.find(cases.error(request.case["exception"]))
         if source == SCRATCH_FILE:
             _apply_scratch_patch(cases.error(request.case["exception"]))
-        _fail(request.case)
+        _fail(request)
     return HttpResponse("ok")
 
 
@@ -32,13 +33,13 @@ def new_patient(request: HttpRequest) -> HttpResponse:
     if request.case:
         if cases.source_file(request.case) == "records/models.py":
             models.save(cases.error(request.case["exception"]))
-        _fail(request.case)
+        _fail(request)
     return HttpResponse("ok")
 
 
 def patient(request: HttpRequest, name: str) -> HttpResponse:
     if request.case:
-        _fail(request.case)
+        _fail(request)
     return HttpResponse("ok")
 
 
@@ -79,8 +80,12 @@ def fault(request: HttpRequest, kind: str) -> HttpResponse:
     return HttpResponse("ok")
 
 
-def _fail(simulate: cases.Simulate) -> None:
-    """Fails here, with the case's local variables really in this frame."""
+def _fail(request: HttpRequest) -> None:
+    """Fails here, with the case's local variables really in this frame and its user's details
+    really on the request. Without those details the answer is 400, not the case's error."""
+    simulate = request.case
+    if not cases.has_its_user(request, simulate):
+        raise BadRequest
     values = simulate.get("locals", {})
     patient_name, dob = values.get("patient_name"), values.get("dob")  # noqa: F841 - only to be in the frame
     raise cases.error(simulate["exception"])

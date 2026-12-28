@@ -65,9 +65,10 @@ def test_an_error_arrives_once_without_its_fake_phi(stack: Stack, name: str) -> 
     assert find(private, {"event": json.dumps(asdict(event)), "sample-web": stack.log("sample-web")}) == []
 
 
-@pytest.mark.parametrize("part", ["body", "headers", "cookies"])
+@pytest.mark.parametrize("part", ["body", "headers", "cookies", "user"])
 def test_the_app_refuses_a_case_that_arrives_incomplete(stack: Stack, part: str) -> None:
-    """So a 500 above means the fake PHI really was in the request."""
+    """So a 500 above means the fake PHI really was in the request. The user's details are taken off
+    just before the view, which looks for them on `request.user` as it fails."""
     assert send(stack, WITH_USER_DETAILS, without=part) == 400
 
 

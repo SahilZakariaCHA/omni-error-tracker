@@ -20,6 +20,8 @@ LOGGING_ROUTE = "/imports/nightly/"
 QUEUE_ROUTE = "/tasks/"
 # The process that answered (the sample app's case_middleware).
 PROCESS_HEADER = "X-Sample-Process"
+# Has the app take the user's details off the request just before the view.
+WITHOUT_USER_HEADER = "X-Sample-Without-User"
 # Reports arrive in the background. A catcher retry alone can take about 5 seconds.
 ARRIVAL_SECONDS = 15
 # After the last expected event, or when none is expected: long enough for one more to show up.
@@ -68,6 +70,8 @@ def send(stack: Stack, name: str, *, without: str | None = None, page: str = LOG
     request = {part: value for part, value in simulated.items() if part != without}
     target = (path or request["path"]) + (f"?{request['query']}" if "query" in request else "")
     headers = {CASE_HEADER: name, **request.get("headers", {})}
+    if without == "user":
+        headers[WITHOUT_USER_HEADER] = "1"
     if "cookies" in request:
         headers["Cookie"] = "; ".join(f"{key}={value}" for key, value in request["cookies"].items())
     body = None

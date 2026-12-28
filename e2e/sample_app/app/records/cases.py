@@ -53,7 +53,12 @@ def arrived_whole(request: HttpRequest, simulate: Simulate) -> bool:
             and all(request.headers.get(name) == value for name, value in expected.get("headers", {}).items())
             and request.COOKIES == expected.get("cookies", {})
             and request.META["QUERY_STRING"] == expected.get("query", "")
-            and vars(request.user) == expected.get("user", {}))
+            and has_its_user(request, simulate))
+
+
+def has_its_user(request: HttpRequest, simulate: Simulate) -> bool:
+    """Whether `request.user` holds the case's user details now."""
+    return vars(request.user) == simulate.get("request", {}).get("user", {})
 
 
 @lru_cache(maxsize=1)
