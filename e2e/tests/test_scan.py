@@ -28,6 +28,15 @@ def labels(text: str, values: list[Value] | None = None) -> set[str]:
     return {finding.label for finding in find(values or fake_phi(), {"place": text})}
 
 
+def strings_in(value: object) -> set[str]:
+    """Every string in a JSON value, field names included."""
+    if isinstance(value, dict):
+        return set(value) | strings_in(list(value.values()))
+    if isinstance(value, list):
+        return {text for child in value for text in strings_in(child)}
+    return {value} if isinstance(value, str) else set()
+
+
 def found(value: str, text: str) -> bool:
     return bool(find([Value("planted", value)], {"place": text}))
 
@@ -90,6 +99,21 @@ def test_every_receiver_fixture_is_covered(entry: dict) -> None:
         for part in pointer.strip("/").split("/"):
             report = report[int(part)] if isinstance(report, list) else report[part]
         assert labels(f"x {report} x"), pointer
+
+
+@pytest.mark.parametrize("entry", [entry for entry in RECEIVER_FILES if entry["status"] != 202],
+                         ids=lambda entry: entry["file"].rpartition("/")[2])
+def test_every_value_a_rejected_fixture_adds_is_looked_for(entry: dict) -> None:
+    """Each one by itself, so that one going missing isn't hidden by another in the same file.
+
+    Worked out without scan.py's own rules: whatever the good report doesn't have.
+    """
+    good = strings_in(json.loads((FIXTURES / "good/request.json").read_text(encoding="utf-8")))
+    sent = strings_in(json.loads((FIXTURES / entry["file"]).read_text(encoding="utf-8")))
+    added = sent - good - GENERIC_FIELD_NAMES
+
+    assert added
+    assert added <= {value.text for value in fake_phi()}
 
 
 def test_an_identifier_is_found_without_the_path_around_it() -> None:
