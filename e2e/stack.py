@@ -135,14 +135,22 @@ class Container:
         return self.user.partition(":")[0] in ("", "0", "root")
 
 
+class Environment(dict[str, str]):
+    """Shows nothing of itself: pytest prints the arguments of the function that failed, and this
+    holds the run's secrets and everything in the shell."""
+
+    def __repr__(self) -> str:
+        return "<environment>"
+
+
 def compose_command(*arguments: str) -> list[str]:
     return ["docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE), *arguments]
 
 
-def compose_environment(values: Mapping[str, str]) -> dict[str, str]:
+def compose_environment(values: Mapping[str, str]) -> Environment:
     """The shell's environment without its COMPOSE_ settings, which could point elsewhere."""
     kept = {name: value for name, value in os.environ.items() if not name.startswith("COMPOSE_")}
-    return {**kept, **values}
+    return Environment({**kept, **values})
 
 
 def good_report() -> dict[str, Any]:
@@ -233,7 +241,7 @@ class Stack:
     def _remove_old_run_dirs(self) -> None:
         """Folders left with that old stack. One project name means only one run at a time."""
         for folder in self.run_dir.parent.glob(f"{RUN_DIR_PREFIX}*"):
-            if folder != self.run_dir and folder.stat().st_uid == os.getuid():
+            if folder != self.run_dir and not folder.is_symlink() and folder.stat().st_uid == os.getuid():
                 shutil.rmtree(folder)
 
     def compose(self, *arguments: str, seconds: int = COMMAND_SECONDS, with_errors: bool = False) -> str:

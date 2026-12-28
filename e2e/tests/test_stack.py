@@ -4,6 +4,7 @@ import os
 import stat
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import stack as stack_module
@@ -40,6 +41,29 @@ def test_compose_settings_in_the_shell_never_reach_the_harness(monkeypatch: pyte
 
     assert not [name for name in environment if name.startswith("COMPOSE_")]
     assert environment["E2E_EXAMPLE"] == "value"
+
+
+def test_a_failed_command_never_shows_its_environment() -> None:
+    """pytest prints the arguments of the function that failed."""
+    environment = compose_environment({"E2E_EXAMPLE": "a-secret"})
+
+    assert "a-secret" not in repr(environment)
+    assert not [name for name in os.environ if name in repr(environment)]
+
+
+def test_a_link_among_the_old_run_folders_is_left_alone(tmp_path: Path) -> None:
+    """Anyone can put one in /tmp. Deleting through it would fail, and stop the run."""
+    temp, target = tmp_path / "temp", tmp_path / "target"
+    for folder in (temp, target, temp / f"{stack_module.RUN_DIR_PREFIX}old"):
+        folder.mkdir()
+    link = temp / f"{stack_module.RUN_DIR_PREFIX}link"
+    link.symlink_to(target)
+    current = SimpleNamespace(run_dir=temp / f"{stack_module.RUN_DIR_PREFIX}current")
+
+    Stack._remove_old_run_dirs(current)
+
+    assert list(temp.iterdir()) == [link]
+    assert target.is_dir()
 
 
 def test_each_run_has_its_own_strong_secrets() -> None:
