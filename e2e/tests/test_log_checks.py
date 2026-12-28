@@ -60,6 +60,21 @@ def test_each_fault_the_receiver_logs_fails(text: str) -> None:
     assert text.partition(" (")[0] in found
 
 
+@pytest.mark.parametrize("text", [
+    "[ERROR] gunicorn error: details withheld (KeyError)",
+    "[ERROR] Worker (pid:7) was sent SIGKILL! Perhaps out of memory?",
+    "[WARNING] Worker (pid:7) was sent SIGSEGV!",
+    "[ERROR] Worker (pid:7) exited with code 1.",
+])
+def test_each_fault_gunicorn_logs_fails(text: str) -> None:
+    """The receiver may answer the retry, so nothing else would show that a worker died."""
+    assert len(check(line(text))) == 1
+
+
+def test_a_worker_stopped_on_purpose_is_not_a_fault() -> None:
+    assert check(line("[INFO] Worker (pid:7) was sent SIGTERM!")) == []
+
+
 @pytest.mark.parametrize(("status", "code"), [(400, "invalid_json"), (400, "bad_request"), (400, "invalid_report"),
                                               (413, "report_too_large"), (429, "rate_limited"), (503, "unavailable")])
 def test_anything_but_202_for_the_sample_app_fails(status: int, code: str) -> None:

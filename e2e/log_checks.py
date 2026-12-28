@@ -13,7 +13,10 @@ from datetime import datetime, timedelta
 
 SAMPLE_APP = "sample-app"
 FAULTS = ("unexpected error", "database unavailable", "counter update failed", "rate limit store unavailable",
-          "WORKER TIMEOUT")
+          "WORKER TIMEOUT",
+          # gunicorn's own: an error whose text it withholds (tracker/gunicorn.conf.py), and a worker
+          # that died. SIGTERM is left out: that is how a worker is stopped on purpose.
+          "details withheld", "was sent SIGKILL", "was sent SIGSEGV", "was sent SIGABRT", "exited with code")
 # The receiver lets each key send 200 at once. Staying below this keeps the tests clear of it.
 MOST_REQUESTS_A_MINUTE = 150
 MINUTE = timedelta(seconds=60)
