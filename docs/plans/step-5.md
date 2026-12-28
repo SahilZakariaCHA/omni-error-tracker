@@ -225,3 +225,4 @@ Done when the e2e run passes three times in a row from an empty state, both exis
 ## Notes from the build
 
 - **C4 is confirmed (phase 4a).** Two tasks that reach one failure through the same three in-app functions give one issue with a count of 2, and each event keeps its own task name. When they share only two, the third frame the fingerprint uses is the task's own function, so the same failure gives two issues. `contract/README.md` still says otherwise until phase 7.
+- **The after-every-test check will read the sample apps' logs too (decided after phase 4a, built in phase 5a).** It will also fail on a catcher warning or a traceback in `sample-web`'s or `sample-worker`'s log. Phases 5b and 6a cause such lines on purpose, so they will declare the lines they expect.
