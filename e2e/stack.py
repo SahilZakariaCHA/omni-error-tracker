@@ -335,11 +335,14 @@ class Stack:
         while count_401s(lines) < self.expected_401s and time.monotonic() < deadline:
             time.sleep(0.1)
             lines = parse(self.log("receiver", "--timestamps"))
+        return problems(lines, self.counters(SAMPLE_APP), expected_401s=self.expected_401s, pauses=self.pauses)
+
+    def counters(self, app: str) -> dict[str, int]:
         with self.admin() as admin:
-            row = admin.execute(f"SELECT {', '.join(COUNTERS)} FROM apps WHERE name = %s", [SAMPLE_APP]).fetchone()
+            row = admin.execute(f"SELECT {', '.join(COUNTERS)} FROM apps WHERE name = %s", [app]).fetchone()
         if row is None:
-            raise StackError(f"{SAMPLE_APP} has no row in apps")
-        return problems(lines, dict(zip(COUNTERS, row, strict=True)), expected_401s=self.expected_401s, pauses=self.pauses)
+            raise StackError(f"{app} has no row in apps")
+        return dict(zip(COUNTERS, row, strict=True))
 
     def wait_until_quiet(self) -> None:
         """Returns once the receiver has logged nothing new for QUIET_SECONDS."""
