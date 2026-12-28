@@ -39,6 +39,10 @@ SUCCEEDED, FAILED = "INFO celery.app.trace -", "ERROR celery.app.trace ValueErro
 FAILED_PAGE = "ERROR django.request ValueError"
 # How many of each a round has, and how many follow when the receiver is back.
 ROUND_PAGES, ROUND_TASKS = PROCESSES + REPEATS, PROCESSES + 1
+# The same errors as the tracker stores them: the task, and the function that raised.
+ROUND_ERRORS = Counter({(None, "fail_slowly"): PROCESSES, (None, "fail"): REPEATS,
+                        ("records.tasks.fail_slowly", "fail_slowly"): PROCESSES,
+                        ("records.tasks.nightly_check", "read_record"): 1})
 
 
 @dataclass(frozen=True)
@@ -210,7 +214,8 @@ def test_both_apps_carry_on_while_the_receiver_is_paused(stack: Stack) -> None:
     answers = app_reports(parse(stack.log("receiver", "--timestamps")), SAMPLE_APP)
     assert [report for report in answers if pause.began <= report.at <= pause.ended] == []
     reports = first.reports + second.reports
-    assert len(events_after(stack, before, expected=reports)) == reports
+    stored = Counter((event.task, event.frames[0]["function"]) for event in events_after(stack, before, expected=reports))
+    assert stored == ROUND_ERRORS + ROUND_ERRORS
     a_new_error_in_every_process_is_stored(stack)
     assert processes(stack) == running
     only_these_were_logged(stack, logged, rounds=4, dropped=0)

@@ -31,6 +31,8 @@ DROPPED = re.compile(r"WARNING omni_error_catcher Omni error catcher dropped ([1
                      r" Last answer from the receiver: none\.")
 # Celery prints this itself, not through a logger, when it is told to stop.
 WARM_SHUTDOWN = "worker: Warm shutdown (MainProcess)"
+# The line that shows each app was told to stop, so the lines read from then on really hold the stop.
+TOLD_TO_STOP = {"sample-web": "[INFO] Handling signal: term", "sample-worker": WARM_SHUTDOWN}
 # All that may be logged while stopping, besides DROPPED. The check after every test lets through a
 # warning or error of the app's own, which would be a fault here.
 STOPPING = re.compile(r"|\[INFO\] .*|INFO [\w.]+ -|" + re.escape(WARM_SHUTDOWN))
@@ -74,6 +76,13 @@ def unexpected(logged: list[str]) -> list[int]:
             if not (STOPPING.fullmatch(line) or DROPPED.fullmatch(line))]
 
 
+def stopped_cleanly(stopped: dict[str, Stopped], asked: datetime) -> None:
+    seconds = {service: (how.at - asked).total_seconds() for service, how in stopped.items()}
+    assert {service: how.exit_code for service, how in stopped.items()} == dict.fromkeys(SAMPLE_SERVICES, 0), seconds
+    assert {how.limit_seconds for how in stopped.values()} == {STOP_LIMIT_SECONDS}
+    assert all(0 < each < STOP_LIMIT_SECONDS for each in seconds.values()), seconds
+
+
 def lines_since(stack: Stack, service: str, since: datetime) -> list[str]:
     lines: list[Line] = parse(stack.log(service, "--timestamps"))
     return sample_lines("\n".join(line.text for line in lines if line.at >= since))
@@ -103,6 +112,7 @@ def test_both_apps_stop_in_time_with_reports_waiting_and_none_is_stored_twice(
             asked = datetime.now(UTC)
             stack.stop_samples()
             stopped = {service: stack.how_it_stopped(service) for service in SAMPLE_SERVICES}
+            stopped_cleanly(stopped, asked)  # here, so that an app that was killed isn't reported as a long pause
         pause = stack.pauses[-1]
         stack.wait_until_quiet()
         answered = app_reports(parse(stack.log("receiver", "--timestamps")), SAMPLE_APP)
@@ -119,16 +129,14 @@ def test_both_apps_stop_in_time_with_reports_waiting_and_none_is_stored_twice(
         show(service, stopped[service], asked, stored[service], dropped)
     print(f"STOP | paused for {(pause.ended - pause.began).total_seconds():.1f} s")
     assert [report for report in answered if began <= report.at <= pause.ended] == []
-    for service, how in stopped.items():
-        assert how.limit_seconds == STOP_LIMIT_SECONDS
-        assert how.exit_code == 0
-        assert (how.at - asked).total_seconds() < STOP_LIMIT_SECONDS
+    for service in SAMPLE_SERVICES:
+        assert logged[service].count(TOLD_TO_STOP[service]) == 1
         assert unexpected(logged[service]) == [], f"lines {service} logged while stopping"
         assert stored[service] <= Counter(RAISED[service])
     assert requests_logged(stack) == sent, "a report was sent again after the restart"
 
 
 def show(service: str, how: Stopped, asked: datetime, stored: Counter[tuple[str | None, ...]], dropped: int) -> None:
-    waiting = len(RAISED[service])
+    raised = len(RAISED[service])  # nothing outside the app shows how many its catcher had queued
     print(f"STOP | {service} | exit code {how.exit_code} | {(how.at - asked).total_seconds():.1f} s"
-          f" | waiting {waiting} | stored {stored.total()} | lost {waiting - stored.total()} | logged as dropped {dropped}")
+          f" | raised {raised} | stored {stored.total()} | lost {raised - stored.total()} | logged as dropped {dropped}")
