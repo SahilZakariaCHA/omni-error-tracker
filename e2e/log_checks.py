@@ -1,4 +1,5 @@
-"""What must hold after every end-to-end test: the receiver's log and `sample-app`'s counters.
+"""What must hold after every end-to-end test: the logs of the receiver and the sample apps, and
+`sample-app`'s counters.
 
 The catcher retries a 429 or 5xx quietly and drops a refused report, so without this check a
 fault would look like a slow report, or like nothing sent. The receiver writes one fixed line per
@@ -6,7 +7,7 @@ request (tracker/receiver/views.py); this reads them with Docker's timestamps.
 """
 
 import re
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -23,6 +24,18 @@ MINUTE = timedelta(seconds=60)
 NO_KEY = "-"
 REPORT_PREFIX = "report "
 REPORT = re.compile(r"report status=(?P<status>\d{3}) code=(?P<code>\S+) key_id=(?P<key_id>\S+) app=(?P<app>\S+) ")
+
+# The sample apps' logs, by contrast, are checked against the lines that are normal there, because a
+# leak or a crash can look like anything. A crashed Celery child, for one, isn't logged in the app's format.
+SAMPLE_SERVICES = ("sample-web", "sample-worker")
+GUNICORN_STAMP = re.compile(r"^\[[^\]]*\] \[\d+\] (?=\[[A-Z]+\] )")
+NORMAL_SAMPLE_LINE = re.compile(
+    # gunicorn starting, and a worker stopped on purpose.
+    r"\[INFO\] (?:Starting gunicorn |Listening at: |Using worker: |Booting worker with pid: |Worker exiting \(pid: "
+    r"|Handling signal: |Shutting down: |Worker \(pid:\d+\) was sent SIGTERM!)[\w.:/() ]*"
+    # The app's own format: level, logger and exception class (sample_app/app/sample_site/logs.py).
+    # The catcher's logger, and a task lost with its worker, are never normal.
+    r"|(?:INFO|WARNING|ERROR) (?!omni_error_catcher)[\w.]+ (?!WorkerLostError)(?:\w+|-)")
 
 
 @dataclass(frozen=True)
@@ -80,6 +93,32 @@ def problems(lines: Iterable[Line], counters: Mapping[str, int], *, expected_401
     found += [f"{SAMPLE_APP}'s {name} is {count}, not 0" for name, count in counters.items() if count]
     found += [f"key_id={key_id} sent {most} requests within 60 seconds; the limit here is {MOST_REQUESTS_A_MINUTE}"
               for key_id, most in _busiest_minutes(reports).items() if most > MOST_REQUESTS_A_MINUTE]
+    return found
+
+
+def sample_lines(log: str) -> list[str]:
+    """A sample app's log lines, without the time and process ID gunicorn puts first."""
+    return [GUNICORN_STAMP.sub("", line) for line in log.splitlines()]
+
+
+def sample_problems(service: str, log: str, expected: Counter[str]) -> list[str]:
+    """Every line that isn't normal in a sample app's log, by number: its text could be a leak.
+
+    `expected` holds whole lines a test caused on purpose. Each excuses one line for each time it
+    was declared, and is itself a problem if it isn't there.
+    """
+    lines = sample_lines(log)
+    if not any(lines):
+        raise ValueError(f"{service}'s log is empty")
+    missing = Counter(expected)
+    found = []
+    for number, line in enumerate(lines, start=1):
+        if missing[line] > 0:
+            missing[line] -= 1
+        elif line and not NORMAL_SAMPLE_LINE.fullmatch(line):
+            found.append(f"{service}'s log has something other than its normal lines on line {number}")
+    if left := missing.total():
+        found.append(f"{service}'s log lacks {left} line(s) a test declared")
     return found
 
 

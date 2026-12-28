@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -26,7 +27,17 @@ from typing import Any
 
 import psycopg
 import redis
-from log_checks import SAMPLE_APP, Pause, count_401s, parse, problems
+from log_checks import (
+    SAMPLE_APP,
+    SAMPLE_SERVICES,
+    Line,
+    Pause,
+    count_401s,
+    parse,
+    problems,
+    sample_lines,
+    sample_problems,
+)
 from scan import CONTRACT, FIXTURES
 
 PROJECT = "omni-error-tracker-e2e"
@@ -110,6 +121,9 @@ class Stack:
     expected_401s: int = 0
     # Every pause that has ended, for the log check.
     pauses: list[Pause] = field(default_factory=list)
+    # Lines the tests caused on purpose in each sample app's log. Any other unusual line is a fault.
+    expected_lines: dict[str, Counter[str]] = field(
+        default_factory=lambda: {service: Counter() for service in SAMPLE_SERVICES})
 
     @classmethod
     def create(cls) -> "Stack":
@@ -328,14 +342,30 @@ class Stack:
     def log(self, service: str, *options: str) -> str:
         return self.compose("logs", "--no-color", "--no-log-prefix", *options, service)
 
+    def expect_line(self, service: str, line: str) -> None:
+        """Declares one whole line a test causes in a sample app's log, without gunicorn's time and pid."""
+        self.expected_lines[service][line] += 1
+
     def log_problems(self) -> list[str]:
-        """What the receiver's log and sample-app's counters show to be wrong (log_checks.py)."""
+        """What the logs of the receiver and sample apps, and sample-app's counters, show to be
+        wrong (log_checks.py). Lines the tests declared may take a moment to show."""
         deadline = time.monotonic() + LOG_SECONDS
-        lines = parse(self.log("receiver", "--timestamps"))
-        while count_401s(lines) < self.expected_401s and time.monotonic() < deadline:
+        lines, sample_logs = self._checked_logs()
+        while not self._declared_have_come(lines, sample_logs) and time.monotonic() < deadline:
             time.sleep(0.1)
-            lines = parse(self.log("receiver", "--timestamps"))
-        return problems(lines, self.counters(SAMPLE_APP), expected_401s=self.expected_401s, pauses=self.pauses)
+            lines, sample_logs = self._checked_logs()
+        found = problems(lines, self.counters(SAMPLE_APP), expected_401s=self.expected_401s, pauses=self.pauses)
+        for service, log in sample_logs.items():
+            found += sample_problems(service, log, self.expected_lines[service])
+        return found
+
+    def _checked_logs(self) -> tuple[list[Line], dict[str, str]]:
+        return (parse(self.log("receiver", "--timestamps")),
+                {service: self.log(service) for service in SAMPLE_SERVICES})
+
+    def _declared_have_come(self, lines: list[Line], sample_logs: Mapping[str, str]) -> bool:
+        return count_401s(lines) >= self.expected_401s and all(
+            self.expected_lines[service] <= Counter(sample_lines(log)) for service, log in sample_logs.items())
 
     def counters(self, app: str) -> dict[str, int]:
         with self.admin() as admin:

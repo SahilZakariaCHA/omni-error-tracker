@@ -15,6 +15,7 @@ from stack import CONTRACT, COUNTERS, PAUSE_LIMIT_SECONDS, Container, Stack, Sta
 
 RECEIVER = Container("receiver-id", "receiver", True, "10001", True, (), ())
 BAD, GOOD = (400, "invalid_json"), (202, "-")
+QUIET_APP = "INFO celery.app.trace -"
 
 
 def now() -> datetime:
@@ -58,7 +59,8 @@ def unstarted(monkeypatch: pytest.MonkeyPatch) -> Iterator[Stack]:
 
 def use(docker: Docker, stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stack_module, "_run", docker.run)
-    monkeypatch.setattr(stack, "log", lambda *_: "\n".join(docker.lines))
+    monkeypatch.setattr(stack, "log",
+                        lambda service, *_: "\n".join(docker.lines) if service == "receiver" else QUIET_APP)
 
 
 def test_the_limit_is_well_below_gunicorns_worker_timeout() -> None:

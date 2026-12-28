@@ -17,6 +17,7 @@ import conftest
 from conftest import check_logs_once_quiet
 
 QUIET, LIMIT = 0.4, 2
+QUIET_APP = "INFO celery.app.trace -"
 
 
 def line(status: int) -> str:
@@ -34,7 +35,7 @@ def unstarted(monkeypatch: pytest.MonkeyPatch, lines: list[str]) -> Iterator[Sta
     made = Stack.create()
     monkeypatch.setattr(stack_module, "QUIET_SECONDS", QUIET, raising=False)
     monkeypatch.setattr(stack_module, "QUIET_LIMIT_SECONDS", LIMIT, raising=False)
-    monkeypatch.setattr(made, "log", lambda *_: "\n".join(lines))
+    monkeypatch.setattr(made, "log", lambda service, *_: "\n".join(lines) if service == "receiver" else QUIET_APP)
     counters = SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchone=lambda: (0,) * len(COUNTERS)))
     monkeypatch.setattr(made, "admin", lambda: nullcontext(counters))
     yield made

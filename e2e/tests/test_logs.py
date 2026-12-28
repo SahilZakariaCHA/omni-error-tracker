@@ -1,4 +1,7 @@
-"""Every container's log can be read, and Postgres's own holds no stored values (step 5, phase 2b)."""
+"""Every container's log can be read, a crash in a sample app is noticed, and Postgres's own holds no stored
+values (step 5, phase 2b)."""
+
+import time
 
 import psycopg
 import pytest
@@ -8,6 +11,15 @@ from stack import SETUP_STEPS, Stack, good_report
 
 # Made up, and not a fixture's value: finding it can only mean this test's insert was logged.
 PLANTED = "000-98-1234"
+# Kills one child of the container's first process, as running out of memory would, and prints its pid.
+KILL_A_WORKER = """
+import os, signal
+children = [int(pid) for pid in os.listdir("/proc")
+            if pid.isdigit() and open(f"/proc/{pid}/stat").read().rpartition(")")[2].split()[1] == "1"]
+os.kill(min(children), signal.SIGKILL)
+print(min(children))
+"""
+NOTICED_SECONDS = 15
 
 
 def test_one_off_containers_logs_are_read_too(stack: Stack) -> None:
@@ -46,3 +58,22 @@ def test_the_check_after_every_test_sees_the_running_receiver(stack: Stack) -> N
     stack.expected_401s += 1  # declared now, so the check after this test passes
 
     assert "401" in found
+
+
+@pytest.mark.parametrize(("service", "line"), [
+    ("sample-web", "[ERROR] Worker (pid:{pid}) was sent SIGKILL! Perhaps out of memory?"),
+    ("sample-worker", "Process 'ForkPoolWorker-{number}' pid:{pid} exited with 'signal 9 (SIGKILL)'"),
+])
+def test_a_crashed_worker_in_a_sample_app_fails_unless_declared(stack: Stack, service: str, line: str) -> None:
+    assert stack.log_problems() == []
+
+    pid = stack.execute(service, "python", "-c", KILL_A_WORKER).strip()
+    deadline = time.monotonic() + NOTICED_SECONDS
+    while not (found := stack.log_problems()) and time.monotonic() < deadline:
+        time.sleep(0.2)
+
+    assert len(found) == 1 and service in found[0]
+    [seen] = [each for each in stack.log(service).splitlines() if f"pid:{pid}" in each and "SIGKILL" in each]
+    exact = line.format(pid=pid, number=seen.partition("ForkPoolWorker-")[2].partition("'")[0])
+    stack.expect_line(service, exact)  # declared now, so the check after this test passes
+    assert stack.log_problems() == []

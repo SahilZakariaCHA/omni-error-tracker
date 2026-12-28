@@ -1,7 +1,7 @@
 """One Compose stack for the whole run. Tests that ask for `stack` start it; the others don't.
 
-After every test that uses the stack, and once more before it is removed, the receiver's log and
-the sample app's counters are checked (log_checks.py).
+After every test that uses the stack, and once more before it is removed, the logs of
+the receiver and the sample apps, and the sample app's counters, are checked (log_checks.py).
 """
 
 from collections.abc import Iterator
@@ -13,7 +13,7 @@ from stack import Stack
 def check_logs(stack: Stack) -> None:
     found = stack.log_problems()
     if found:
-        pytest.fail("the receiver's log or sample-app's counters show a fault:\n" + "\n".join(found), pytrace=False)
+        pytest.fail("a log or sample-app's counters show a fault:\n" + "\n".join(found), pytrace=False)
 
 
 def check_logs_once_quiet(stack: Stack) -> None:
