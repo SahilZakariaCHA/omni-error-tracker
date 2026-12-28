@@ -4,9 +4,9 @@ import importlib.util
 
 from billing import services
 from celery import current_app
-from django.http import HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 
-from records import cases, imports, lookup, models, tasks
+from records import cases, faults, imports, lookup, models, tasks
 
 SCRATCH_FILE = "/home/jane.testpatient/scratch/patch.py"
 
@@ -62,6 +62,20 @@ def queue_task(request: HttpRequest) -> HttpResponse:
         current_app.send_task(task["task"], args=task["args"], kwargs=task["kwargs"])
     elif request.case:
         tasks.nightly_import.delay(request.case)
+    return HttpResponse("ok")
+
+
+def queue_failing_task(request: HttpRequest, name: str) -> HttpResponse:
+    if name not in tasks.FAILING:
+        raise Http404
+    tasks.FAILING[name].delay()
+    return HttpResponse("ok")
+
+
+def fault(request: HttpRequest, kind: str) -> HttpResponse:
+    if kind not in faults.BY_NAME:
+        raise Http404
+    faults.BY_NAME[kind]()
     return HttpResponse("ok")
 
 

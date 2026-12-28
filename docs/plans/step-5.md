@@ -221,3 +221,7 @@ docker compose up -d --wait postgres redis && (cd tracker && ../.venv/bin/pytest
 By hand: `E2E_KEEP=1`, open a failing page, look at the event row and `docker compose logs`.
 
 Done when the e2e run passes three times in a row from an empty state, both existing suites still pass, phases 0 to 7 are local commits on `step-5-end-to-end`, and nothing is pushed.
+
+## Notes from the build
+
+- **C4 is confirmed (phase 4a).** Two tasks that reach one failure through the same three in-app functions give one issue with a count of 2, and each event keeps its own task name. When they share only two, the third frame the fingerprint uses is the task's own function, so the same failure gives two issues. `contract/README.md` still says otherwise until phase 7.

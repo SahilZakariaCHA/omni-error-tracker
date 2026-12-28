@@ -7,12 +7,13 @@ request (tracker/receiver/views.py); this reads them with Docker's timestamps.
 
 import re
 from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 SAMPLE_APP = "sample-app"
-FAULTS = ("unexpected error", "database unavailable", "counter update failed", "rate limit store unavailable")
+FAULTS = ("unexpected error", "database unavailable", "counter update failed", "rate limit store unavailable",
+          "WORKER TIMEOUT")
 # The receiver lets each key send 200 at once. Staying below this keeps the tests clear of it.
 MOST_REQUESTS_A_MINUTE = 150
 MINUTE = timedelta(seconds=60)
@@ -36,6 +37,14 @@ class Report:
     app: str
 
 
+@dataclass(frozen=True)
+class Pause:
+    """When a test had the receiver paused: from just after it froze to just before it ran again."""
+
+    began: datetime
+    ended: datetime
+
+
 def parse(log: str) -> list[Line]:
     """The lines of a log read with `--timestamps`. Refuses an empty log: it proves nothing."""
     lines = [_line(text) for text in log.splitlines() if text]
@@ -48,13 +57,21 @@ def count_401s(lines: Iterable[Line]) -> int:
     return sum(report.status == 401 for report in _reports(lines))
 
 
-def problems(lines: Iterable[Line], counters: Mapping[str, int], *, expected_401s: int) -> list[str]:
-    """Everything wrong, one sentence each. `counters` are sample-app's; an empty list means all is well."""
+def app_reports(lines: Iterable[Line], app: str) -> list[Report]:
+    return [report for report in _reports(lines) if report.app == app]
+
+
+def problems(lines: Iterable[Line], counters: Mapping[str, int], *, expected_401s: int,
+             pauses: Collection[Pause] = ()) -> list[str]:
+    """Everything wrong, one sentence each. `counters` are sample-app's; an empty list means all is well.
+
+    Only sample-app's own refusals logged during one of `pauses` are left out.
+    """
     lines = list(lines)
     reports = _reports(lines)
     unauthorized = count_401s(lines)
     found = [f"the receiver logged {fault!r}" for line in lines for fault in FAULTS if fault in line.text]
-    found += [problem for report in reports if (problem := _refusal(report))]
+    found += [problem for report in reports if not _excused(report, pauses) and (problem := _refusal(report))]
     if unauthorized != expected_401s:
         found.append(f"{unauthorized} reports got 401, but the tests caused {expected_401s}")
     found += [f"{SAMPLE_APP}'s {name} is {count}, not 0" for name, count in counters.items() if count]
@@ -80,6 +97,10 @@ def _report(line: Line) -> Report:
     if match is None:
         raise ValueError("a report line isn't in the format this check knows")
     return Report(line.at, int(match["status"]), match["code"], match["key_id"], match["app"])
+
+
+def _excused(report: Report, pauses: Iterable[Pause]) -> bool:
+    return report.app == SAMPLE_APP and any(pause.began <= report.at <= pause.ended for pause in pauses)
 
 
 def _refusal(report: Report) -> str | None:

@@ -4,6 +4,7 @@ import http.client
 import json
 import time
 import urllib.parse
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +18,8 @@ CASE_HEADER = "X-Sample-Case"
 LOGGING_ROUTE = "/imports/nightly/"
 # The page that hands a case to the worker instead of failing itself.
 QUEUE_ROUTE = "/tasks/"
+# The process that answered (the sample app's case_middleware).
+PROCESS_HEADER = "X-Sample-Process"
 # Reports arrive in the background. A catcher retry alone can take about 5 seconds.
 ARRIVAL_SECONDS = 15
 # After the last expected event, or when none is expected: long enough for one more to show up.
@@ -38,8 +41,15 @@ else:
 
 
 @dataclass(frozen=True)
+class Answer:
+    status: int
+    process: str | None
+
+
+@dataclass(frozen=True)
 class Event:
     id: int
+    issue: int
     error_type: str
     environment: str
     route: str | None
@@ -47,15 +57,16 @@ class Event:
     frames: list[dict[str, Any]]
 
 
-def send(stack: Stack, name: str, *, without: str | None = None, page: str = LOGGING_ROUTE) -> int:
+def send(stack: Stack, name: str, *, without: str | None = None, page: str = LOGGING_ROUTE,
+         path: str | None = None) -> int:
     """Makes the case's request to sample-web, with everything the case says it carries.
 
     `without` leaves one part out, such as "cookies", which the app must notice. A case with no
-    request of its own goes to `page`.
+    request of its own goes to `page`. `path` replaces the case's own path.
     """
     simulated = CASES[name]["simulate"].get("request", {"path": page})
     request = {part: value for part, value in simulated.items() if part != without}
-    path = request["path"] + (f"?{request['query']}" if "query" in request else "")
+    target = (path or request["path"]) + (f"?{request['query']}" if "query" in request else "")
     headers = {CASE_HEADER: name, **request.get("headers", {})}
     if "cookies" in request:
         headers["Cookie"] = "; ".join(f"{key}={value}" for key, value in request["cookies"].items())
@@ -63,12 +74,27 @@ def send(stack: Stack, name: str, *, without: str | None = None, page: str = LOG
     if "body" in request:
         body = urllib.parse.urlencode(request["body"])
         headers["Content-Type"] = "application/x-www-form-urlencoded"
+    return _request(stack, "POST" if body else "GET", target, body, headers).status
+
+
+def fail(stack: Stack, kind: str) -> Answer:
+    """Has sample-web fail in one of the ways records/faults.py lists. It answers 404 to any other."""
+    return _request(stack, "GET", f"/faults/{kind}/")
+
+
+def queue(stack: Stack, task: str) -> int:
+    """Has sample-web queue one of the failing tasks in records/tasks.py. It answers 404 to any other."""
+    return _request(stack, "GET", f"/tasks/{task}/").status
+
+
+def _request(stack: Stack, method: str, target: str, body: str | None = None,
+             headers: Mapping[str, str] | None = None) -> Answer:
     connection = http.client.HTTPConnection(*stack.address("sample-web", 8000), timeout=REQUEST_SECONDS)
     try:
-        connection.request("POST" if body else "GET", path, body, headers)
+        connection.request(method, target, body, headers or {})
         answer = connection.getresponse()
         answer.read()
-        return answer.status
+        return Answer(answer.status, answer.getheader(PROCESS_HEADER))
     finally:
         connection.close()
 
@@ -86,6 +112,18 @@ def last_event_id(stack: Stack) -> int:
         return admin.execute("SELECT coalesce(max(id), 0) FROM events").fetchone()[0]
 
 
+def issue_counts(stack: Stack, app: str = SAMPLE_APP) -> dict[int, int]:
+    """Each of the app's issues with its count, which must also be the number of its events."""
+    with stack.admin() as admin:
+        rows = admin.execute("""SELECT i.id, i.event_count, count(e.id) FROM issues i JOIN apps a ON a.id = i.app_id
+                                  LEFT JOIN events e ON e.issue_id = i.id
+                                 WHERE a.name = %s GROUP BY i.id""", [app]).fetchall()
+    wrong = [issue for issue, count, events in rows if count != events]
+    if wrong:
+        raise AssertionError(f"issues whose count isn't their number of events: {wrong}")
+    return {issue: count for issue, count, _ in rows}
+
+
 def events_after(stack: Stack, event_id: int, *, expected: int) -> list[Event]:
     """The sample app's events since `event_id`. Waits for `expected`, then a little for extras."""
     deadline = time.monotonic() + ARRIVAL_SECONDS
@@ -99,7 +137,7 @@ def events_after(stack: Stack, event_id: int, *, expected: int) -> list[Event]:
 
 
 def _events(admin: psycopg.Connection, event_id: int) -> list[Event]:
-    rows = admin.execute("""SELECT e.id, i.error_type, e.environment, e.route, e.task, e.frames FROM events e
+    rows = admin.execute("""SELECT e.id, e.issue_id, i.error_type, e.environment, e.route, e.task, e.frames FROM events e
                               JOIN apps a ON a.id = e.app_id JOIN issues i ON i.id = e.issue_id
                              WHERE a.name = %s AND e.id > %s ORDER BY e.id""", [SAMPLE_APP, event_id]).fetchall()
     return [Event(*row) for row in rows]

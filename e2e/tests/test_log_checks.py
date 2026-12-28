@@ -3,10 +3,11 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from log_checks import MOST_REQUESTS_A_MINUTE, parse, problems
+from log_checks import MOST_REQUESTS_A_MINUTE, Pause, parse, problems
 
 NO_COUNTS = {"scrubbed_count": 0, "invalid_report_count": 0, "app_mismatch_count": 0}
 START = datetime(2026, 1, 1, tzinfo=UTC)
+PAUSE = Pause(START + timedelta(seconds=10), START + timedelta(seconds=18))
 
 
 def line(text: str, seconds: float = 0) -> str:
@@ -18,8 +19,9 @@ def report(status: int, code: str = "-", app: str = "sample-app", key_id: str = 
     return line(f"report status={status} code={code} key_id={key_id} app={app} latency_ms=4 request_id=r-1", seconds)
 
 
-def check(*lines: str, counters: dict[str, int] = NO_COUNTS, expected_401s: int = 0) -> list[str]:
-    return problems(parse("\n".join(lines)), counters, expected_401s=expected_401s)
+def check(*lines: str, counters: dict[str, int] = NO_COUNTS, expected_401s: int = 0,
+          pauses: tuple[Pause, ...] = ()) -> list[str]:
+    return problems(parse("\n".join(lines)), counters, expected_401s=expected_401s, pauses=pauses)
 
 
 CLEAN = (line("[2026-01-01 00:00:00 +0000] [1] [INFO] Listening at: http://0.0.0.0:8000 (1)"),
@@ -50,6 +52,7 @@ def test_a_server_error_fails(status: int) -> None:
     "database unavailable (OperationalError) request_id=r-1",
     "counter update failed (OperationalError) request_id=r-1",
     "rate limit store unavailable (TimeoutError); letting reports through",
+    "WORKER TIMEOUT (pid:7)",
 ])
 def test_each_fault_the_receiver_logs_fails(text: str) -> None:
     [found] = check(line(text))
@@ -92,6 +95,28 @@ def test_requests_are_counted_per_key_and_only_within_a_minute() -> None:
 
     assert check(*two_keys) == []
     assert check(*slow) == []
+
+
+@pytest.mark.parametrize("seconds", [10, 14, 18])
+def test_a_refusal_logged_during_a_pause_is_skipped(seconds: float) -> None:
+    assert check(report(503, "unavailable", seconds=seconds), pauses=(PAUSE,)) == []
+    assert len(check(report(503, "unavailable", seconds=seconds))) == 1
+
+
+@pytest.mark.parametrize("seconds", [9.999, 18.001])
+def test_a_refusal_just_before_or_after_a_pause_fails(seconds: float) -> None:
+    [found] = check(report(400, "invalid_json", seconds=seconds), pauses=(PAUSE,))
+
+    assert "invalid_json" in found
+
+
+@pytest.mark.parametrize("text", [
+    "report status=503 code=unavailable key_id=2 app=old-catcher latency_ms=4 request_id=r-1",
+    "report status=401 code=unauthorized key_id=- app=- latency_ms=4 request_id=r-1",
+    "rate limit store unavailable (TimeoutError); letting reports through",
+])
+def test_a_pause_excuses_nothing_but_the_sample_app(text: str) -> None:
+    assert len(check(line(text, seconds=14), pauses=(PAUSE,))) == 1
 
 
 def test_a_line_without_a_timestamp_is_an_error_not_a_pass() -> None:

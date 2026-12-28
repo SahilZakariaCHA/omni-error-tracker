@@ -12,18 +12,21 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import redis
-from log_checks import SAMPLE_APP, count_401s, parse, problems
+from log_checks import SAMPLE_APP, Pause, count_401s, parse, problems
 from scan import CONTRACT, FIXTURES
 
 PROJECT = "omni-error-tracker-e2e"
@@ -46,6 +49,8 @@ BUILD_SECONDS = 900
 COMMAND_SECONDS = 180
 START_SECONDS = 60
 REQUEST_SECONDS = 20
+# gunicorn's 30-second worker timeout keeps running while the receiver is paused.
+PAUSE_LIMIT_SECONDS = 20
 # Docker may show a line slightly after the receiver has answered.
 LOG_SECONDS = 2
 COUNTERS = ("scrubbed_count", "invalid_report_count", "app_mismatch_count")
@@ -95,6 +100,8 @@ class Stack:
     keys: dict[str, str] = field(default_factory=dict, repr=False)
     # How many 401s the start-up check and the tests caused on purpose. Any other is a fault.
     expected_401s: int = 0
+    # Every pause that has ended, for the log check.
+    pauses: list[Pause] = field(default_factory=list)
 
     @classmethod
     def create(cls) -> "Stack":
@@ -194,6 +201,56 @@ class Stack:
         except StackError as failed:
             raise ConnectionError("no worker answered the ping") from failed
 
+    # Pausing.
+
+    @contextmanager
+    def receiver_paused(self) -> Iterator[datetime]:
+        """Freezes the receiver for the block, and yields the time from which it was frozen.
+
+        The only way tests may pause it. A timer unpauses it at the limit even if the block is
+        stuck, and the test then fails.
+        """
+        [receiver] = [each.id for each in self.containers() if each.service == "receiver" and each.running]
+        limit = PAUSE_LIMIT_SECONDS
+        lock, unpaused, expired = threading.Lock(), threading.Event(), threading.Event()
+        began: datetime | None = None
+
+        def unpause() -> None:
+            with lock:
+                if unpaused.is_set():
+                    return
+                ended = datetime.now(UTC)
+                _run(["docker", "unpause", receiver], seconds=COMMAND_SECONDS)
+                unpaused.set()
+                if began is not None:
+                    self.pauses.append(Pause(began, ended))
+
+        def expire() -> None:
+            expired.set()
+            unpause()
+
+        # Started first, so the time Docker takes to pause counts too.
+        timer = threading.Timer(limit, expire)
+        timer.daemon = True
+        timer.start()
+        try:
+            try:
+                _run(["docker", "pause", receiver], seconds=limit)
+            except BaseException:
+                # It may be paused all the same. If it isn't, unpausing fails, which is fine.
+                with suppress(StackError):
+                    unpause()
+                raise
+            began = datetime.now(UTC)
+            try:
+                yield began
+            finally:
+                unpause()
+        finally:
+            timer.cancel()
+        if expired.is_set():
+            raise StackError(f"the receiver was paused for longer than {limit} s, so the timer unpaused it")
+
     # Certificates.
 
     @property
@@ -274,7 +331,7 @@ class Stack:
             row = admin.execute(f"SELECT {', '.join(COUNTERS)} FROM apps WHERE name = %s", [SAMPLE_APP]).fetchone()
         if row is None:
             raise StackError(f"{SAMPLE_APP} has no row in apps")
-        return problems(lines, dict(zip(COUNTERS, row, strict=True)), expected_401s=self.expected_401s)
+        return problems(lines, dict(zip(COUNTERS, row, strict=True)), expected_401s=self.expected_401s, pauses=self.pauses)
 
     def container_logs(self) -> dict[str, str]:
         """Each container's whole log by service, one-off and exited ones included (Compose's own
