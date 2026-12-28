@@ -23,6 +23,7 @@ GENERIC_FIELD_NAMES = frozenset({"message", "locals", "headers", "cookies", "ses
 # One part of a path counts on its own when it is this long and holds a digit, as record
 # numbers, UUIDs, dates and SSNs do. Shorter ones would match ordinary counts and ids.
 MIN_IDENTIFIER_LENGTH = 8
+PHONE_PARTS = [3, 3, 4]
 URL_DECODES = 2
 # Up to three characters between a value's parts, as in "(202) 555-0147". Never a line break.
 SEPARATOR = r"(?:[^\w\n]|_){0,3}"
@@ -93,6 +94,8 @@ def _flexible(text: str) -> re.Pattern[str]:
     pattern = re.escape(start) + SEPARATOR.join(re.escape(part.group()) for part in parts) + re.escape(end)
     # A longer number that happens to contain this one isn't a match.
     before = r"(?<!\d)" if text[0].isdigit() else ""
+    if [len(part.group()) for part in parts if part.group().isdigit()] == PHONE_PARTS and before:
+        before += "1?"  # a country code right before a phone number, as in "+12025550147"
     after = r"(?!\d)" if text[-1].isdigit() else ""
     return re.compile(before + pattern + after, re.IGNORECASE)
 
@@ -128,6 +131,9 @@ def _receiver_strings(may_be_stored: Iterable[str]) -> Iterator[tuple[str, str]]
                        if not any(text in allowed for allowed in kept)}
         strings |= {part for text in strings for part in text.split("/")
                     if len(part) >= MIN_IDENTIFIER_LENGTH and any(char.isdigit() for char in part)}
+        # A URL without its outer slashes, if a number in it makes it more than ordinary words.
+        strings |= {text.strip("/") for text in strings
+                    if len(PARTS.findall(text)) > 1 and any(char.isdigit() for char in text)}
         for number, text in enumerate(sorted(strings), start=1):
             yield f"receiver fixture {Path(entry['file']).name} #{number}", text
 

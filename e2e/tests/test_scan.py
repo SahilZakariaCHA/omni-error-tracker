@@ -63,7 +63,8 @@ def test_finds_an_ssn_with_any_separator(text: str) -> None:
     assert found(SSN, f"before {text} after")
 
 
-@pytest.mark.parametrize("text", ["202-555-0147", "(202) 555-0147", "(202)555-0147", "2025550147", "+1.202.555.0147"])
+@pytest.mark.parametrize("text", ["202-555-0147", "(202) 555-0147", "(202)555-0147", "2025550147", "+1.202.555.0147",
+                                  "+12025550147", "12025550147"])
 def test_finds_a_phone_number_with_any_separator(text: str) -> None:
     assert found(PHONE, f"before {text} after")
 
@@ -71,6 +72,20 @@ def test_finds_a_phone_number_with_any_separator(text: str) -> None:
 @pytest.mark.parametrize("text", ["1000-12-3456", "000-12-34567", "9000123456", "000\n12\n3456", "000-13-3456"])
 def test_other_numbers_are_not_the_ssn(text: str) -> None:
     assert not found(SSN, text)
+
+
+def test_a_longer_number_is_not_the_phone_number() -> None:
+    assert not found(PHONE, "22025550147")
+    assert not found(PHONE, "912025550147")
+
+
+def test_a_url_holding_a_record_number_is_found_without_its_outer_slashes() -> None:
+    """A number too short to look for alone still counts next to the word before it."""
+    [route] = [json.loads((FIXTURES / entry["file"]).read_text(encoding="utf-8"))["route"] for entry in RECEIVER_FILES
+               if entry["file"].endswith("/route_numeric_id.json")]
+
+    for text in (route, route.rstrip("/"), route.strip("/")):
+        assert labels(f"x {text} x")
 
 
 def test_slashes_at_the_ends_of_a_value_count() -> None:
