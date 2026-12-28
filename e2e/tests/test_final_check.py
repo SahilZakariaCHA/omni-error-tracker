@@ -2,7 +2,7 @@
 
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -10,8 +10,10 @@ from types import SimpleNamespace
 import pytest
 import stack as stack_module
 from log_checks import SAMPLE_APP
+from omni_error_catcher import sender, transport
 from stack import COUNTERS, Stack, StackError
 
+import conftest
 from conftest import check_logs_once_quiet
 
 QUIET, LIMIT = 0.4, 2
@@ -73,6 +75,24 @@ def test_a_log_that_never_goes_quiet_is_an_error_not_a_pass(
         check_logs_once_quiet(unstarted)
 
 
-def test_the_wait_is_longer_than_a_catcher_retry() -> None:
-    """Its 5-second timeout, then its first back-off of at most 1.25 seconds."""
-    assert stack_module.QUIET_SECONDS > 5 + 1.25
+def test_the_wait_is_longer_than_any_gap_between_a_catchers_attempts() -> None:
+    """A timeout, then its longest back-off with the most jitter it adds (a quarter)."""
+    assert stack_module.QUIET_SECONDS > transport.TIMEOUT_SECONDS + max(sender._BACKOFF_SECONDS) * 1.25
+
+
+def test_the_stack_is_removed_only_after_the_last_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Through the real `stack` fixture's own code, so leaving out the wait is noticed."""
+    done: list[str] = []
+
+    def step(name: str) -> Callable[[], list]:
+        return lambda: done.append(name) or []
+
+    steps = ("start", "wait_until_quiet", "log_problems", "finish")
+    monkeypatch.setattr(Stack, "create", lambda: SimpleNamespace(**{name: step(name) for name in steps}))
+    fixture = conftest.stack.__wrapped__()
+
+    next(fixture)
+    assert done == ["start"]
+    assert next(fixture, "over") == "over"
+
+    assert done == list(steps)

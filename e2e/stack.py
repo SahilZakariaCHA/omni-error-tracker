@@ -53,8 +53,8 @@ REQUEST_SECONDS = 20
 PAUSE_LIMIT_SECONDS = 20
 # Docker may show a line slightly after the receiver has answered.
 LOG_SECONDS = 2
-# Longer than a catcher retry takes: its 5-second timeout and a back-off of at most 1.25 seconds.
-QUIET_SECONDS = 7
+# Longer than any gap between a catcher's attempts: its 5-second timeout and a back-off of at most 5.
+QUIET_SECONDS = 11
 QUIET_LIMIT_SECONDS = 30
 COUNTERS = ("scrubbed_count", "invalid_report_count", "app_mismatch_count")
 
