@@ -12,15 +12,13 @@ from statistics import median
 
 import pytest
 from log_checks import SAMPLE_APP, app_reports, parse, sample_lines
-from sample import Answer, events_after, last_event_id, visit
+from sample import PROCESSES, Answer, events_after, last_event_id, visit
 from stack import SAMPLE_SERVICES, Stack
 
 Address = tuple[str, int]
 LIMIT_SECONDS = 1.0
 # How much slower than normal the median may be, so that a short wait on the app's thread shows too.
 SLOWER_SECONDS = 0.25
-# Both sample apps run two processes, each with a catcher of its own.
-PROCESSES = 2
 REPEATS = 3
 TASK_SECONDS = 15
 DROP_SECONDS = 30

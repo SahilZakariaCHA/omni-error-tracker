@@ -12,11 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from log_checks import SAMPLE_APP, Line, app_reports, parse, sample_lines
-from sample import Event, events_after, last_event_id, requests_logged, visit
+from sample import PROCESSES, Event, events_after, last_event_id, requests_logged, visit
 from stack import SAMPLE_SERVICES, Stack, Stopped
 
 STOP_LIMIT_SECONDS = 10
-PROCESSES = 2
 READY_SECONDS = 5
 # Each error differs from the rest, so each may be stored once at most. The first two of each app are
 # held for half a second, so they need both of its processes. By path, and by task.

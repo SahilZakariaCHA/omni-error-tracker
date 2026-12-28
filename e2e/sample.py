@@ -27,6 +27,9 @@ PROCESS_HEADER = "X-Sample-Process"
 WITHOUT_USER_HEADER = "X-Sample-Without-User"
 # Reports arrive in the background. A catcher retry alone can take about 5 seconds.
 ARRIVAL_SECONDS = 15
+# Each sample app runs two processes, each with a catcher of its own. It must match `--workers` in
+# sample_app/Dockerfile and `--concurrency` in compose.yaml.
+PROCESSES = 2
 # After the last expected event, or when none is expected: long enough for one more to show up.
 SETTLE_SECONDS = 1.5
 CASES: dict[str, dict[str, Any]] = {

@@ -12,11 +12,16 @@ from contextlib import contextmanager
 import psycopg
 from places import Everything, findings, read_after_a_report, scan_then_recreate_samples
 from psycopg import sql
-from sample import SAMPLE_ROOT, last_event_id, log_planted, planted_source_line
+from sample import (
+    ARRIVAL_SECONDS,
+    SAMPLE_ROOT,
+    last_event_id,
+    log_planted,
+    planted_source_line,
+)
 from scan import Finding, Value, fake_phi, find
 from stack import DIRECT_APP, SAMPLE_APP, SAMPLE_SERVICES, Stack, good_report
 
-ARRIVAL_SECONDS = 15
 LONG_RUNNING = ("receiver", "postgres", "redis", "broker", "sample-web", "sample-worker")
 TEXT_COLUMN, JSON_COLUMN = Value("text column", "000-98-7601"), Value("frames JSON", "000-98-7602")
 STRING_KEY, HASH_FIELD = Value("Redis string", "000-98-7603"), Value("Redis hash field", "000-98-7604")
