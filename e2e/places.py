@@ -59,6 +59,8 @@ class Everything:
     # By service and container ID, since one service can have more than one container.
     containers: Mapping[str, str] = field(repr=False)
     redis: Mapping[str, str] = field(repr=False)
+    # The commands in Redis's slow log. Empty when every command was quick.
+    slow_log: str = field(repr=False)
     files: Mapping[str, str] = field(repr=False)
 
     def places(self) -> dict[str, str]:
@@ -68,7 +70,7 @@ class Everything:
                 **{f"container {name}": log for name, log in self.containers.items()},
                 **{f"Redis key #{number}": f"{key}\n{value}"
                    for number, (key, value) in enumerate(self.redis.items(), start=1)},
-                **self.files}
+                "Redis slow log": self.slow_log, **self.files}
 
 
 def read_everything(stack: Stack) -> Everything:
@@ -76,7 +78,7 @@ def read_everything(stack: Stack) -> Everything:
     store = read_redis(stack)
     tables, rows = read_tables(stack)
     return Everything(tables=tables, rows=rows, containers=read_containers(stack), redis=store,
-                      files=read_files(stack))
+                      slow_log=read_slow_log(stack), files=read_files(stack))
 
 
 def key_hashes(everything: Everything) -> list[Value]:
@@ -180,6 +182,20 @@ def read_redis(stack: Stack) -> dict[str, str]:
     if not read:
         raise StackError("the tracker's Redis holds no keys, so scanning it proves nothing")
     return read
+
+
+def read_slow_log(stack: Stack) -> str:
+    """Every command in the tracker's Redis slow log, one on each line. Redis keeps the newest only,
+    so a full log has lost some. It also shortens a long argument, to its first 128 characters."""
+    with stack.redis(decode_responses=False) as store:
+        most = int(store.config_get("slowlog-max-len")["slowlog-max-len"])
+        length = store.slowlog_len()
+        if length >= most:
+            raise StackError("Redis's slow log is full, so older commands are gone")
+        entries = store.slowlog_get(most)
+    if len(entries) < length:
+        raise StackError("Redis's slow log wasn't read in full")
+    return "\n".join(_text(entry["command"]) for entry in entries)
 
 
 def _read_store(store: redis.Redis) -> dict[str, str] | None:

@@ -12,6 +12,7 @@ from places import (
     LIST_FILES,
     read_files,
     read_redis,
+    read_slow_log,
     require_all_containers,
 )
 from stack import StackError
@@ -133,3 +134,22 @@ def test_an_unreadable_file_is_an_error_not_a_pass(tmp_path: Path) -> None:
 
     with pytest.raises(StackError, match="receiver"):
         files(listed(tmp_path))
+
+
+def slow_log(entries: list[bytes], most: int = 128) -> str:
+    store = SimpleNamespace(
+        slowlog_len=lambda: len(entries), config_get=lambda _: {"slowlog-max-len": str(most)},
+        slowlog_get=lambda number: [{"command": entry} for entry in entries[:number]])
+    return read_slow_log(SimpleNamespace(redis=lambda **_: nullcontext(store)))
+
+
+def test_every_command_in_redis_slow_log_is_read() -> None:
+    commands = [f"SET key-{number}".encode() for number in range(20)]  # more than the 10 Redis gives by default
+
+    assert slow_log(commands).splitlines() == [command.decode() for command in commands]
+    assert slow_log([]) == ""
+
+
+def test_a_full_slow_log_is_an_error_because_older_entries_are_gone() -> None:
+    with pytest.raises(StackError, match="slow log"):
+        slow_log([b"PING"] * 3, most=3)
