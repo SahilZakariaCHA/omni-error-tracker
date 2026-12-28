@@ -230,4 +230,5 @@ Done when the e2e run passes three times in a row from an empty state, both exis
   - a 5-digit record number on its own. It is found only next to the word before it, as in `patients/12345`, because five digits alone would match ordinary counts and IDs;
   - a value that was stored and then changed or deleted before the scan. The scan reads each table as it is at that moment, not its history or Postgres's files;
   - other Postgres databases. It reads only `tracker`, the one the receiver uses;
-  - Redis keys that came and went before the scan. It reads the keys that exist at that moment, and the slow log.
+  - Redis keys that came and went before the scan. It reads the keys that exist at that moment, and the slow log;
+  - temp files the sample apps write while they are stopping. They are in memory (`tmpfs`) and go when the container stops, so the scan reads files just before that, and only the log afterwards.
