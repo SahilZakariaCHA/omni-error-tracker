@@ -232,3 +232,7 @@ Done when the e2e run passes three times in a row from an empty state, both exis
   - other Postgres databases. It reads only `tracker`, the one the receiver uses;
   - Redis keys that came and went before the scan. It reads the keys that exist at that moment, and the slow log;
   - temp files the sample apps write while they are stopping. They are in memory (`tmpfs`) and go when the container stops, so the scan reads files just before that, and only the log afterwards.
+- **Outages: what the tests cover, and what they don't (phase 6).**
+  - A refused connection is covered in the catcher's own suite, by `test_receiver_that_is_down` (`test_performance.py`) and `test_receiver_that_is_down_is_a_failed_attempt` (`test_transport.py`). A full queue of 100 reports is covered there too, by `test_full_queue_drops_without_blocking` (`test_sender.py`) and `test_receiver_that_never_answers` (`test_performance.py`).
+  - Memory, thread and connection leaks during a long outage aren't measured. Watch for them in the pilot.
+  - Phase 6b shows that every process has a report on its way when the apps are stopped. It can't show how many more each catcher has queued, so its "lost" figure is the errors raised less the reports stored.
