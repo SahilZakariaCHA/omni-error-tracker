@@ -11,13 +11,16 @@ from hashlib import sha256
 from itertools import count
 
 import pytest
+from django.db import DatabaseError, connection
 from django.utils import timezone
+from psycopg.pq import TransactionStatus
 
 from alerts.models import AlertLog, AlertRule
 from config.database import WrongRole
 from errors.models import App, Issue
 from jobs import tasks
-from jobs.alerts import NEW_ISSUES, check_alerts
+from jobs.alerts import RECORD_ALERTS, check_alerts
+from receiver.store import REOPEN_AND_COUNT
 from tests.helpers import (
     COMMITTING_APPS,
     an_app,
@@ -268,7 +271,98 @@ def test_without_a_given_time_the_cooldown_uses_the_databases_clock(app) -> None
     assert AlertLog.objects.get(issue=matching, window_start=now + MOMENT).status == "pending"
 
 
-# Both kinds.
+# Both kinds. An issue can appear, be resolved and come back before any check has run.
+
+def back_before_the_check(app: App) -> Issue:
+    return seen(app, NOW - 2 * HOUR, NOW - HOUR, regressed_at=NOW - HOUR)
+
+
+def one_email_for(issue: Issue) -> bool:
+    return (alerts() == [new_alert(issue)]
+            and alerts("regression") == [(issue.id, issue.regressed_at, "suppressed")])
+
+
+def test_an_issue_that_came_back_before_its_first_alert_gives_one_pending_alert(app) -> None:
+    issue = back_before_the_check(app)
+    assert checked() == {"new_issues": 1, "regressions": 0, "suppressed": 1}
+    assert one_email_for(issue)
+    assert checked(NOW + MINUTE) == {"new_issues": 0, "regressions": 0, "suppressed": 0}
+
+
+def test_a_failure_saves_neither_alert(app) -> None:
+    """The regression's insert fails, after the new issue's. The next run then records both."""
+    issue = back_before_the_check(app)
+    with connection.cursor() as cursor:
+        cursor.execute("""CREATE FUNCTION refuse_alert() RETURNS trigger LANGUAGE plpgsql
+                          AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$""")
+        cursor.execute("""CREATE TRIGGER refuse_regressions BEFORE INSERT ON alert_log FOR EACH ROW
+                          WHEN (NEW.kind = 'regression') EXECUTE FUNCTION refuse_alert()""")
+    with logged_in_as("worker"), pytest.raises(DatabaseError, match="refused"):
+        check_alerts(NOW)
+    assert not AlertLog.objects.exists()
+    with connection.cursor() as cursor:
+        cursor.execute("DROP TRIGGER refuse_regressions ON alert_log")
+    assert checked() == {"new_issues": 1, "regressions": 0, "suppressed": 1}
+    assert one_email_for(issue)
+
+
+def test_with_the_new_issue_rule_off_the_regression_alerts(app) -> None:
+    AlertRule.objects.create(kind="new_issue", app=app, enabled=False, updated_by="subject-1")
+    issue = back_before_the_check(app)
+    assert checked() == {"new_issues": 0, "regressions": 1, "suppressed": 0}
+    assert (alerts(), alerts("regression")) == ([], [(issue.id, NOW - HOUR, "pending")])
+
+
+def test_a_new_issue_alert_that_was_itself_suppressed_holds_nothing_back(app) -> None:
+    issue = back_before_the_check(app)
+    AlertLog.objects.create(issue=issue, kind="new_issue", window_start=issue.first_seen, status="suppressed")
+    assert checked() == {"new_issues": 0, "regressions": 1, "suppressed": 0}
+
+
+def test_when_it_comes_back_again_an_hour_later_that_alerts(app) -> None:
+    issue = back_before_the_check(app)
+    checked()
+    comes_back(issue, NOW + HOUR)
+    assert checked(NOW + HOUR) == {"new_issues": 0, "regressions": 1, "suppressed": 0}
+    assert alerts("regression") == [(issue.id, NOW - HOUR, "suppressed"), (issue.id, NOW + HOUR, "pending")]
+
+
+@pytest.mark.parametrize(("after", "status"), [(-MOMENT, "pending"), (0 * MOMENT, "suppressed")])
+def test_only_a_new_issue_alert_made_at_or_after_the_return_holds_it_back(app, after: timedelta, status: str) -> None:
+    """The first is an ordinary regression, announced as new long ago."""
+    issue = regressed(app, NOW)
+    AlertLog.objects.create(issue=issue, kind="new_issue", window_start=issue.first_seen, status="sent")
+    AlertLog.objects.update(created_at=NOW + after)
+    checked()
+    assert alerts("regression") == [(issue.id, NOW, status)]
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_a_report_that_commits_as_the_check_runs_gives_one_pending_alert(default_rules) -> None:
+    """The report brings back an issue that no check has announced, and its transaction is still open as a check starts.
+
+    It commits right after the check's first insert. With a second insert to follow, that one would see the report
+    and the first would not: the regression would alert, and the next run would announce the same report as new.
+    """
+    before = timezone.now() - HOUR
+    issue = seen(an_app(), before, status="resolved", resolved_at=before, resolved_by="subject-1")
+    with session_as("receiver") as report:
+        report.execute(REOPEN_AND_COUNT, [issue.id])
+
+        def commit_after_the_first_insert(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if "INSERT INTO alert_log" in sql:
+                report.commit()
+            return result
+
+        with logged_in_as("worker"), connection.execute_wrapper(commit_after_the_first_insert):
+            check_alerts()
+        assert report.info.transaction_status == TransactionStatus.IDLE
+    with logged_in_as("worker"):
+        check_alerts()
+    issue.refresh_from_db()
+    assert one_email_for(issue)
+
 
 def test_the_scheduled_task_records_alerts_and_logs_only_numbers(caplog) -> None:
     caplog.set_level(logging.DEBUG)
@@ -294,7 +388,7 @@ def test_two_runs_at_once_record_an_issue_once() -> None:
     app = an_app()
     issue = seen(app, NOW)
     with ThreadPoolExecutor(1) as pool, session_as("worker") as first:
-        assert first.execute(NEW_ISSUES, {"kind": "new_issue", "now": NOW}).rowcount == 1
+        assert first.execute(RECORD_ALERTS, {"now": NOW}).fetchone() == (1, 0, 0)
         only_the_second_sees = seen(app, NOW)
 
         def second_run() -> dict[str, int]:

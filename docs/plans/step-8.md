@@ -34,7 +34,7 @@ When this step is done:
 | F5 | Resolving stores who and when, but a regression clears both. `alert_rules` has `updated_at`; `issues` and `apps` have no version column. | The checks for two people editing at once compare the values each person saw (section 5.7). |
 | F6 | "Who" columns hold the Identity subject, an opaque ID. There is no user table. | Names come from the newest audit row with that subject. No user table is added. |
 | F7 | Screens can't delete a rule (tested), and step 6 lets an app's own rule replace the general one even when disabled. | An app's own rule is permanent: it can be turned off, but the app never goes back to the general rule. The page says so before one is added. |
-| F8 | `alert_log` doesn't record *why* an alert was suppressed. | The page lists the possible reasons and doesn't guess. |
+| F8 | `alert_log` doesn't record *why* an alert was suppressed. Since step 6's D6, one more reason is possible: a regression whose issue was announced as new at or after its return. | The page lists the possible reasons and doesn't guess. |
 | F9 | **Nobody can delete a report on purpose.** Only cleanup can, when it expires. | If a patient's name shows up in a report, the screens can't remove it. That needs a written process, run by an admin (section 8). |
 | F10 | `gunicorn.conf.py` is tuned for the receiver: 1,024-byte request lines and 2,048-byte headers. | Too small for a sign-in callback or a browser's cookies. The screens get their own file, sharing its log filter through a module of its own (5.9). |
 | F11 | Django's session table holds live session IDs in plain form. The readonly role "reads everything". | Only screens gets access to that table, not readonly. This is **the first change to the privilege map since step 3**. |
@@ -427,7 +427,7 @@ It counts all of the issue's events over 7 days, which can be 12 million for a v
 | `failed` | empty | Not sent |
 | `failed` | set, under 6 minutes ago | Sending, or may have been sent |
 | `failed` | set | **May have been sent. Check the inbox** |
-| `suppressed` | | Held back: cooldown, hourly limit, or the issue was closed or deleted first |
+| `suppressed` | | Held back: cooldown, hourly limit, the issue was already announced as new after it came back, or it was closed or deleted first |
 
 There is no "send again" button: step 7 promises that no alert is sent twice. Turning a rule off doesn't stop alerts already waiting, and the page says so.
 

@@ -4,7 +4,7 @@ import pytest
 from django.db import connection
 
 from alerts.models import ALERT_KINDS, AlertRule
-from jobs.alerts import RULE_FOR_ISSUE
+from jobs.alerts import rule_for_issue
 from tests.helpers import COMMITTING_APPS, an_app, an_issue, as_role
 
 THRESHOLDS = {"spike_multiplier": 3, "spike_min_count": 10}
@@ -18,7 +18,7 @@ def a_rule(kind: str, **fields) -> AlertRule:
 def rules_for(kind: str) -> dict[int, int]:
     """Each issue with an enabled rule, and that rule's ID, as the jobs' own SQL finds them."""
     with as_role("worker") as cursor:
-        cursor.execute(f"SELECT i.id, rule.id FROM issues i {RULE_FOR_ISSUE}", {"kind": kind})
+        cursor.execute(f"SELECT i.id, rule.id FROM issues i {rule_for_issue(kind)}")
         rows = cursor.fetchall()
     assert len(rows) == len(dict(rows))  # never two rules for one issue
     return dict(rows)

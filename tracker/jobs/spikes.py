@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from config.database import role_cursor
-from jobs.alerts import RULE_FOR_ISSUE
+from jobs.alerts import rule_for_issue
 from jobs.schedule import SPIKE_CHECK
 
 STATEMENT_TIMEOUT_MS = 30_000
@@ -25,7 +25,7 @@ WITH recent AS (
       AND received_at <= COALESCE(%(now)s::timestamptz, now())
     GROUP BY issue_id)
 SELECT i.id, rule.id, recent.events, usual.baseline
-FROM recent JOIN issues i ON i.id = recent.issue_id {RULE_FOR_ISSUE}
+FROM recent JOIN issues i ON i.id = recent.issue_id {rule_for_issue("spike")}
 CROSS JOIN LATERAL (
     SELECT max(median) AS baseline
     FROM (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY COALESCE(c.count, 0))::numeric AS median
@@ -52,5 +52,5 @@ class Spike(NamedTuple):
 def find_spikes(now: datetime | None = None) -> list[Spike]:
     """The issues that spike by their own app's thresholds. `now` is the database's clock."""
     with role_cursor(SPIKE_CHECK.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
-        cursor.execute(SPIKES, {"kind": "spike", "now": now})
+        cursor.execute(SPIKES, {"now": now})
         return [Spike(*row) for row in cursor.fetchall()]
