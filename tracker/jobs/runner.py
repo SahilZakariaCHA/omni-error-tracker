@@ -26,10 +26,18 @@ class CountsNotReady(Exception):
     """The run needs the rollup's counts, and couldn't make sure that they are complete. It did nothing."""
 
 
+class Incomplete(Exception):
+    """The run stopped at its own time limit, before it was done. What it finished stays, and has been counted."""
+
+    def __init__(self, counts: Mapping[str, int]) -> None:
+        super().__init__()
+        self.counts = counts
+
+
 def run(job: Job, work: Callable[[], Mapping[str, int]]) -> None:
     """Does the work, which returns its row counts, and logs how it went.
 
-    An error is logged and raised, but CountsNotReady is only a warning: the next run tries again.
+    An error is logged and raised, but CountsNotReady and Incomplete are only warnings: the next run carries on.
     """
     started = time.monotonic()
     try:
@@ -41,6 +49,8 @@ def run(job: Job, work: Callable[[], Mapping[str, int]]) -> None:
             logs.log_run(logging.INFO, job.task, "ok", seconds, counts)
     except CountsNotReady:
         logs.log_run(logging.WARNING, job.task, "counts_not_ready", time.monotonic() - started)
+    except Incomplete as stopped:
+        logs.log_run(logging.WARNING, job.task, "incomplete", time.monotonic() - started, stopped.counts)
     except Exception as error:
         logs.log_failure(job.task, time.monotonic() - started, describe(error))
         raise

@@ -10,6 +10,7 @@ from celery import Task
 from jobs import schedule
 from jobs.alerts import check_alerts
 from jobs.celery_app import app
+from jobs.cleanup import clean_up
 from jobs.rollup import roll_up
 from jobs.runner import run
 from jobs.spikes import check_spikes
@@ -34,4 +35,4 @@ rollup = scheduled(schedule.ROLLUP, roll_up)
 alert_check = scheduled(schedule.ALERT_CHECK, check_alerts)
 spike_check = scheduled(schedule.SPIKE_CHECK, check_spikes)
 audit_export = scheduled(schedule.AUDIT_EXPORT, not_built)  # phase 8a
-cleanup = scheduled(schedule.CLEANUP, not_built)  # phase 7a
+cleanup = scheduled(schedule.CLEANUP, clean_up)

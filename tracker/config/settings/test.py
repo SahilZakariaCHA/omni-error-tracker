@@ -20,8 +20,14 @@ LOCAL_DEFAULTS = {
 for _name, _value in LOCAL_DEFAULTS.items():
     os.environ.setdefault(_name, _value)
 
-# Only the jobs' broker and app: the rest of their settings are tested in processes of their own.
-from .jobs import JOBS_BROKER_URL, JOBS_BROKER_USE_SSL  # noqa: F401
+# Only the jobs' broker, retention and app: the rest of their settings are tested in processes of their own.
+from .jobs import (  # noqa: F401
+    ALERT_LOG_RETENTION_DAYS,
+    EVENT_RETENTION_DAYS,
+    HOURLY_COUNT_RETENTION_DAYS,
+    JOBS_BROKER_URL,
+    JOBS_BROKER_USE_SSL,
+)
 
 # The tests run the receiver's settings, which include everything in base.
 from .receiver import *
