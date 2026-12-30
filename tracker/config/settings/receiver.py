@@ -21,6 +21,9 @@ ALLOWED_HOSTS: list[str] = []
 
 # One persistent connection per worker thread (system design section 3, connection budget).
 DATABASE_CONNECTION_SECONDS = 600
+# With the shared TCP options, a database that stops answering gives 503 within the catcher's 10
+# seconds a try. A dead kept-alive connection takes about 7 s: 5 for Django's health check at the
+# start of the request to fail, 2 to reconnect. A live test covers this (test_receiver_live.py).
 DATABASES = {"default": {**DATABASES["default"], "CONN_MAX_AGE": DATABASE_CONNECTION_SECONDS,
                          "CONN_HEALTH_CHECKS": True,
                          "OPTIONS": {**DATABASES["default"]["OPTIONS"], **DATABASE_TCP_OPTIONS}}}
