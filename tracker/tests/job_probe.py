@@ -1,5 +1,9 @@
 """A worker's app with test-only jobs, for the tests that need a real worker. Loaded by the worker."""
 
+import os
+import signal
+import time
+
 from django.db import connection
 
 from jobs.celery_app import app
@@ -46,3 +50,16 @@ def _lose_the_session() -> dict[str, int]:
 def lost_session() -> None:
     run(Job(task="probe.lost_session", queue=PROBE_QUEUE, role="worker", lock=9003, interval=60, soft_limit=20,
             hard_limit=30), _lose_the_session)
+
+
+# Both share probe.done's lock, so a run of that shows the lock is free again.
+@app.task(name="probe.hung", time_limit=1)
+def hung() -> None:
+    run(Job(task="probe.hung", queue=PROBE_QUEUE, role="worker", lock=9002, interval=60, soft_limit=20, hard_limit=30),
+        lambda: time.sleep(60) or {})
+
+
+@app.task(name="probe.killed")
+def killed() -> None:
+    run(Job(task="probe.killed", queue=PROBE_QUEUE, role="worker", lock=9002, interval=60, soft_limit=20,
+            hard_limit=30), lambda: os.kill(os.getpid(), signal.SIGKILL) or {})

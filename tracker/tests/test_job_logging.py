@@ -188,3 +188,29 @@ def test_a_job_that_loses_its_database_session_fails_and_can_run_again(worker) -
     assert len(re.findall(r"\[ERROR\] job=probe.lost_session status=failed .* sqlstate=57P01 constraint=-$", log,
                           re.MULTILINE)) == 2
     assert "status=skipped" not in log
+
+
+@pytest.mark.parametrize(("name", "error"), [("probe.hung", "TimeLimitExceeded"), ("probe.killed", "WorkerLostError")])
+def test_a_killed_job_logs_one_failed_line_and_frees_its_lock(worker, name: str, error: str) -> None:
+    """The job can't write its line, so the worker's parent process does. The next job runs under the same lock."""
+    send(name)
+    send("probe.done")
+    worker.wait_for(f"job={name} ")
+    worker.wait_for("job=probe.done")
+    worker.stop()
+    log = worker.log.read_text()
+    assert len(re.findall(f"job={name} ", log)) == 1, log
+    assert re.search(rf"\[ERROR\] job={name} status=failed seconds=- error={error} sqlstate=- constraint=-$", log,
+                     re.MULTILINE)
+    assert re.search(r"\[INFO\] job=probe.done status=ok ", log)
+    assert "status=skipped" not in log
+
+
+def test_an_ordinary_failure_logs_one_line(worker) -> None:
+    """Celery's failure signal fires for it too, and the job has already logged it."""
+    send("probe.database_error")
+    send("probe.done")
+    worker.wait_for("job=probe.done")
+    worker.stop()
+    log = worker.log.read_text()
+    assert len(re.findall("job=probe.database_error ", log)) == 1, log

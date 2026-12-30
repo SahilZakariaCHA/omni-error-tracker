@@ -7,11 +7,13 @@ it, keeps its level and error class. Loads no Django settings, because beat uses
 
 import logging
 import sys
+from collections import deque
 from collections.abc import Mapping
 from typing import Any
 
+from billiard.exceptions import TimeLimitExceeded, WorkerLostError
 from billiard.util import get_logger as billiard_logger
-from celery.signals import setup_logging, task_revoked
+from celery.signals import setup_logging, task_failure, task_revoked
 from celery.utils.log import LoggingProxy
 
 LOGGER = logging.getLogger("jobs")
@@ -20,6 +22,8 @@ FORMAT = "%(asctime)s [%(process)d] [%(levelname)s] %(message)s"
 # and what config.database.describe makes of an error.
 RUN = "job=%s status=%s seconds=%.1f%s"
 FAILURE = "job=%s status=failed seconds=%.1f error=%s"
+# The same fields as FAILURE, so one search finds both. Nobody knows how long the job ran.
+KILLED = "job=%s status=failed seconds=- error=%s sqlstate=- constraint=-"
 NOT_SENT = "job=%s status=not_sent error=%s"
 WITHHELD = "celery %s: details withheld (%s)"
 
@@ -34,7 +38,7 @@ def _error_class(record: logging.LogRecord) -> str:
 
 def withhold(record: logging.LogRecord) -> logging.LogRecord:
     """A filter for the handler, where every logger's lines arrive, so no logger can be missed."""
-    if record.name == LOGGER.name and record.msg in (RUN, FAILURE, NOT_SENT):
+    if record.name == LOGGER.name and record.msg in (RUN, FAILURE, KILLED, NOT_SENT):
         return record
     return logging.makeLogRecord({
         "name": record.name, "levelno": record.levelno, "levelname": record.levelname, "created": record.created,
@@ -79,3 +83,19 @@ def log_expired(sender: Any, expired: bool = False, **_: Any) -> None:
     """The line of a run that never started: no worker took its message before the next one was due."""
     if expired:
         log_run(logging.WARNING, sender.name, "expired", 0)
+
+
+# The runs whose kill is already logged. The two signals of one run come together, so a few are enough.
+_killed: deque[str] = deque(maxlen=100)
+
+
+@task_failure.connect
+def log_killed(sender: Any, task_id: str, exception: BaseException, **_: Any) -> None:
+    """The line of a run that was killed, written by the worker's parent process.
+
+    The signal also fires, in the job's own process, for an ordinary error, which the run has logged itself.
+    For a run past its hard limit it fires twice: for the pool's result, and for the timeout.
+    """
+    if isinstance(exception, (TimeLimitExceeded, WorkerLostError)) and task_id not in _killed:
+        _killed.append(task_id)
+        LOGGER.error(KILLED, sender.name, type(exception).__name__)
