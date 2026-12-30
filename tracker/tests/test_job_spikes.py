@@ -1,9 +1,10 @@
-"""Which issues spike (step 6, phase 6a): the thresholds and the baseline, as the worker role. Fake data only.
+"""The spike check (step 6, phases 6a and 6b), as the worker role: thresholds, baseline, start point, cooldown. Fake data only.
 
-Nothing is recorded yet. The start point and the cooldown come in phase 6b, and the wait for complete counts in 6c.
+The scheduled job doesn't record alerts yet: the wait for complete counts comes in phase 6c.
 Every test that expects no spike also has a matching issue that does spike in the same run.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -17,8 +18,18 @@ from alerts.models import AlertLog, AlertRule
 from config.database import WrongRole
 from errors.models import App, Event, Issue, IssueHourlyCount
 from jobs import tasks
-from jobs.spikes import find_spikes
-from tests.helpers import FRAMES, an_app, an_issue, as_role, logged_in_as
+from jobs.spikes import RECORD_SPIKES, find_spikes, record_spikes
+from tests.helpers import (
+    COMMITTING_APPS,
+    FRAMES,
+    an_app,
+    an_issue,
+    as_role,
+    in_its_own_session,
+    logged_in_as,
+    session_as,
+    wait_until_blocked_by,
+)
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("default_rules")]
 NOW = datetime(2026, 12, 21, 10, 20, tzinfo=UTC)
@@ -38,7 +49,7 @@ def app() -> App:
 def an_issue_with(app: App, events: int, *, at: datetime = NOW, **fields) -> Issue:
     """An issue 30 days old, with this many events at one moment."""
     fingerprint = "v1:" + sha256(str(next(_numbers)).encode()).hexdigest()
-    issue = an_issue(app, fingerprint=fingerprint, first_seen=at - 30 * DAY, last_seen=at, **fields)
+    issue = an_issue(app, **{"fingerprint": fingerprint, "first_seen": at - 30 * DAY, "last_seen": at, **fields})
     add_events(issue, events, at)
     return issue
 
@@ -205,8 +216,177 @@ def test_it_refuses_another_role(app) -> None:
     assert spikes() == {matching.id: (20, 0)}
 
 
-def test_finding_a_spike_or_running_the_scheduled_job_records_no_alert(app) -> None:
-    """Until 6b and 6c are built, a steady new issue would look like a spike."""
+# The start point: the later of first_seen and regressed_at.
+
+STEADY = 30  # events an hour
+
+
+def steady_since(start: datetime, app: App, events: int, **fields) -> Issue:
+    """30 events in every hour from its start, and this many in the last 60 minutes."""
+    issue = an_issue_with(app, events, **{"first_seen": start, **fields})
+    first, last = start.replace(minute=0), CURRENT
+    IssueHourlyCount.objects.bulk_create(
+        IssueHourlyCount(issue=issue, hour=first + n * HOUR, count=STEADY) for n in range((last - first) // HOUR + 1))
+    return issue
+
+
+def test_a_steady_issue_2_days_old_does_not_spike(app) -> None:
+    """Five of the last 7 days are from before it existed. Counted as 0, they would make its baseline 0."""
+    steady_since(NOW - 2 * DAY, app, STEADY)
+    steady_since(NOW - 2 * DAY, app, 5 * STEADY - 1)
+    rising = steady_since(NOW - 2 * DAY, app, 5 * STEADY)
+    assert spikes() == {rising.id: (150, 30)}
+
+
+def test_a_steady_issue_2_days_after_it_came_back_does_not_spike(app) -> None:
+    """It was quiet for weeks while it was resolved."""
+    back = {"first_seen": NOW - 30 * DAY, "regressed_at": NOW - 2 * DAY}
+    steady_since(NOW - 2 * DAY, app, STEADY, **back)
+    rising = steady_since(NOW - 2 * DAY, app, 5 * STEADY, **back)
+    assert spikes() == {rising.id: (150, 30)}
+
+
+def test_a_quiet_day_after_the_start_counts_as_0_and_a_day_before_it_is_left_out(app) -> None:
+    """3 days to compare: 60, none stored, none stored. The median is 0. With 2 days, it is 30."""
+    three = an_issue_with(app, 20, first_seen=CURRENT - 3 * DAY - HOUR)
+    two = an_issue_with(app, 150, first_seen=CURRENT - 2 * DAY - HOUR)
+    under = an_issue_with(app, 149, first_seen=CURRENT - 2 * DAY - HOUR)
+    for issue in (three, two, under):
+        counted(issue, 60)
+        counted(issue, 60, hour=CURRENT - HOUR)
+    assert spikes() == {three.id: (20, 0), two.id: (150, 30)}
+
+
+def test_counts_from_before_it_came_back_are_left_out(app) -> None:
+    """It was far busier before it was resolved, which must not hide a spike now."""
+    issue = an_issue_with(app, 150, regressed_at=CURRENT - 2 * DAY - HOUR)
+    for hour in (CURRENT, CURRENT - HOUR):
+        counted(issue, 30, 30, 900, 900, 900, 900, 900, hour=hour)
+    assert spikes() == {issue.id: (150, 30)}
+
+
+@pytest.mark.parametrize("back", [False, True], ids=["new", "came back"])
+def test_nothing_spikes_until_24_hours_after_the_start(app, back: bool) -> None:
+    """At exactly 10:00, so that yesterday's hour began with the issue and can be compared at once."""
+    def started(at: datetime) -> dict[str, datetime]:
+        return {"first_seen": at - 30 * DAY, "regressed_at": at} if back else {"first_seen": at}
+
+    an_issue_with(app, 50, at=CURRENT, **started(CURRENT - DAY + MOMENT))
+    matching = an_issue_with(app, 50, at=CURRENT, **started(CURRENT - DAY))
+    assert spikes(CURRENT) == {matching.id: (50, 0)}
+
+
+def test_an_issue_with_no_full_hour_to_compare_yet_is_skipped(app) -> None:
+    """Over 24 hours old, but yesterday's hour had begun before it. At 11:00 there is one that hadn't."""
+    issue = an_issue_with(app, 50, first_seen=CURRENT - DAY + MINUTE)
+    matching = an_issue_with(app, 50)
+    assert spikes() == {matching.id: (50, 0)}
+    add_events(issue, 50, CURRENT + HOUR)
+    assert spikes(CURRENT + HOUR)[issue.id] == (100, 0)
+
+
+# Recording, and the cooldown of 6 hours.
+
+def recorded(now: datetime) -> dict[str, int]:
+    """One run. The database sets created_at itself, so the owner then moves it to the test's clock."""
+    before = list(AlertLog.objects.values_list("id", flat=True))
+    with as_role("worker"):
+        result = dict(record_spikes(now))
+    AlertLog.objects.exclude(id__in=before).update(created_at=now)
+    return result
+
+
+def spike_alerts() -> list[tuple]:
+    return list(AlertLog.objects.filter(kind="spike").order_by("id").values_list("issue", "window_start", "status"))
+
+
+def test_a_spike_gives_one_pending_alert_and_running_again_gives_none(app) -> None:
+    issue = an_issue_with(app, 50)
+    an_issue_with(app, 19)
+    assert recorded(NOW) == {"spikes": 1}
+    alert = AlertLog.objects.get()
+    assert (alert.issue, alert.rule, alert.kind) == (issue, AlertRule.objects.get(kind="spike"), "spike")
+    assert (alert.window_start, alert.status, alert.attempts, alert.sent_at) == (CURRENT, "pending", 0, None)
+    later = an_issue_with(app, 50)
+    assert recorded(NOW + MINUTE) == {"spikes": 1}
+    assert spike_alerts() == [(issue.id, CURRENT, "pending"), (later.id, CURRENT, "pending")]
+
+
+def test_the_cooldown_runs_from_the_alert_and_not_from_its_window(app) -> None:
+    """Alerted at 09:50 for the hour from 09:00."""
+    made = CURRENT - 10 * MINUTE
+    issue = an_issue_with(app, 50, at=made)
+    assert recorded(made) == {"spikes": 1}
+    for minutes, found in ((320, 0), (361, 1)):  # 15:10 and 15:51
+        add_events(issue, 50, made + minutes * MINUTE)
+        matching = an_issue_with(app, 50, at=made + minutes * MINUTE)
+        assert recorded(made + minutes * MINUTE) == {"spikes": found + 1}
+        assert matching.id in [alert[0] for alert in spike_alerts()]
+    assert [alert[1] for alert in spike_alerts() if alert[0] == issue.id] == [CURRENT - HOUR, CURRENT + 5 * HOUR]
+
+
+def test_a_spike_of_7_hours_alerts_twice(app) -> None:
+    """From 09:50, checked every 10 minutes."""
+    begins = CURRENT - 10 * MINUTE
+    issue = an_issue_with(app, 0, at=begins)
+    made = []
+    for n in range(7 * 6):
+        now = begins + n * 10 * MINUTE
+        add_events(issue, 25, now)
+        made += [now] * recorded(now)["spikes"]
+    assert made == [begins, begins + 6 * HOUR]
+
+
+@pytest.mark.parametrize(("earlier", "found"), [
+    ({"status": "sent"}, 0), ({"status": "failed"}, 0), ({"status": "suppressed"}, 1), ({"kind": "regression"}, 1)],
+    ids=["sent", "failed", "suppressed", "another kind"])
+def test_which_earlier_alerts_start_the_cooldown(app, earlier: dict, found: int) -> None:
+    issue = an_issue_with(app, 50)
+    AlertLog.objects.create(**{"issue": issue, "kind": "spike", "window_start": CURRENT - HOUR, **earlier})
+    AlertLog.objects.update(created_at=NOW - HOUR)
+    an_issue_with(app, 50)
+    assert recorded(NOW) == {"spikes": found + 1}
+
+
+def test_an_apps_own_cooldown_is_used(app) -> None:
+    AlertRule.objects.create(kind="spike", app=app, spike_multiplier=5, spike_min_count=20, cooldown_hours=2,
+                             updated_by="subject-1")
+    mine, other = an_issue_with(app, 50), an_issue_with(an_app("other-app"), 50)
+    assert recorded(NOW) == {"spikes": 2}
+    for issue in (mine, other):
+        add_events(issue, 50, NOW + 2 * HOUR)
+    assert recorded(NOW + 2 * HOUR) == {"spikes": 1}
+    assert spike_alerts()[-1] == (mine.id, CURRENT + 2 * HOUR, "pending")
+
+
+def test_the_longest_cooldown_the_column_holds_does_not_fail_the_run(app) -> None:
+    AlertRule.objects.filter(kind="spike").update(cooldown_hours=2**31 - 1)
+    issue = an_issue_with(app, 50)
+    assert recorded(NOW) == {"spikes": 1}
+    add_events(issue, 50, NOW + HOUR)
+    assert recorded(NOW + HOUR) == {"spikes": 0}
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_two_checks_at_once_record_a_spike_once() -> None:
+    """With the job's lock bypassed. The first check's insert is held uncommitted until the second waits for it."""
+    issue = an_issue_with(an_app(), 50)
+    with ThreadPoolExecutor(1) as pool, session_as("worker") as first:
+        assert first.execute(RECORD_SPIKES, {"now": NOW}).rowcount == 1
+
+        def second_check() -> dict[str, int]:
+            with logged_in_as("worker"):
+                return dict(record_spikes(NOW))
+
+        second = in_its_own_session(pool, second_check)
+        wait_until_blocked_by(first.info.backend_pid)
+        first.commit()
+        assert second.result(timeout=10) == {"spikes": 0}
+    assert spike_alerts() == [(issue.id, CURRENT, "pending")]
+
+
+def test_the_scheduled_job_records_no_alert_yet(app) -> None:
+    """Until 6c, hours missing after an outage would look like quiet ones."""
     issue = an_issue_with(app, 50, at=timezone.now() - MINUTE)
     assert spikes(None) == {issue.id: (50, 0)}
     with logged_in_as("worker"), pytest.raises(NotImplementedError):

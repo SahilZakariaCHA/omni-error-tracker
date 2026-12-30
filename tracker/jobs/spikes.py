@@ -1,9 +1,10 @@
 """The spike check: which issues have far more events than usual at this time of day (section 5 of the step 6 plan).
 
-It only finds them, and records nothing. A new or returned issue has quiet days behind it that say nothing
-about its usual rate, so the start point (phase 6b) must come before any alert, and so must complete counts (6c).
+A new or returned issue has quiet days behind it that say nothing about its usual rate, so it is compared only
+with hours since it began. Not scheduled yet: it needs complete counts, or hours missed in an outage look quiet (phase 6c).
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import NamedTuple
@@ -15,30 +16,49 @@ from jobs.schedule import SPIKE_CHECK
 STATEMENT_TIMEOUT_MS = 30_000
 
 # The last 60 minutes usually span two clock hours. Each has its own median over the 7 days before, and the
-# higher is the baseline, so a busy hour that begins or ends is not a spike. An hour with no stored count was
-# quiet. Days are 24 hours: '1 day' follows the session's time zone, and can be 23 or 25. The median of whole
-# numbers is exact as numeric; as the float it comes as, a multiple of it can miss its own boundary.
+# higher is the baseline, so a busy hour that begins or ends is not a spike. Days are 24 hours: '1 day' follows
+# the session's time zone, and can be 23 or 25. The median of whole numbers is exact as numeric; as the float it
+# comes as, a multiple of it can miss its own boundary.
+#
+# An issue starts when it is first seen or comes back, whichever is later (GREATEST skips an empty regressed_at).
+# Nothing is compared for 24 hours, and then only hours that began at or after the start. One with no stored
+# count was quiet. With no such hour the baseline is NULL, and so is the comparison: the issue is skipped.
 SPIKES = f"""
 WITH recent AS (
     SELECT issue_id, count(*) AS events FROM events
     WHERE received_at > COALESCE(%(now)s::timestamptz, now()) - interval '1 hour'
       AND received_at <= COALESCE(%(now)s::timestamptz, now())
     GROUP BY issue_id)
-SELECT i.id, rule.id, recent.events, usual.baseline
+SELECT i.id AS issue_id, rule.id AS rule_id, recent.events, usual.baseline, rule.cooldown_hours
 FROM recent JOIN issues i ON i.id = recent.issue_id {rule_for_issue("spike")}
+CROSS JOIN LATERAL (SELECT GREATEST(i.first_seen, i.regressed_at) AS start) began
 CROSS JOIN LATERAL (
     SELECT max(median) AS baseline
     FROM (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY COALESCE(c.count, 0))::numeric AS median
           FROM generate_series(0, 1) AS hours_back CROSS JOIN generate_series(1, 7) AS days_back
-          LEFT JOIN issue_hourly_counts c
-            ON c.issue_id = i.id
-           AND c.hour = date_trunc('hour', COALESCE(%(now)s::timestamptz, now()), 'UTC')
-                        - (hours_back + 24 * days_back) * interval '1 hour'
+          CROSS JOIN LATERAL (SELECT date_trunc('hour', COALESCE(%(now)s::timestamptz, now()), 'UTC')
+                                     - (hours_back + 24 * days_back) * interval '1 hour' AS hour) past
+          LEFT JOIN issue_hourly_counts c ON c.issue_id = i.id AND c.hour = past.hour
+          WHERE past.hour >= began.start
           GROUP BY hours_back) medians) usual
 WHERE i.status = 'unresolved'
+  AND began.start <= COALESCE(%(now)s::timestamptz, now()) - interval '24 hours'
   AND recent.events >= rule.spike_min_count
   AND recent.events >= rule.spike_multiplier * usual.baseline
-ORDER BY i.id
+"""
+
+FIND_SPIKES = f"SELECT issue_id, rule_id, events, baseline FROM ({SPIKES}) spike ORDER BY issue_id"
+
+# A spike inside its cooldown isn't stored, or a long one would add a row every hour (D6). The cooldown is the
+# regression's: from when the last alert that wasn't suppressed was made, and compared as an age.
+RECORD_SPIKES = f"""
+INSERT INTO alert_log (issue_id, rule_id, kind, window_start, status)
+SELECT spike.issue_id, spike.rule_id, 'spike', date_trunc('hour', COALESCE(%(now)s::timestamptz, now()), 'UTC'), 'pending'
+FROM ({SPIKES}) spike
+WHERE NOT EXISTS (SELECT 1 FROM alert_log a
+                  WHERE a.issue_id = spike.issue_id AND a.kind = 'spike' AND a.status <> 'suppressed'
+                    AND COALESCE(%(now)s::timestamptz, now()) - a.created_at < spike.cooldown_hours * interval '1 hour')
+ON CONFLICT (issue_id, kind, window_start) DO NOTHING
 """
 
 
@@ -50,7 +70,14 @@ class Spike(NamedTuple):
 
 
 def find_spikes(now: datetime | None = None) -> list[Spike]:
-    """The issues that spike by their own app's thresholds. `now` is the database's clock."""
+    """The issues that spike by their own app's thresholds, in a cooldown or not. `now` is the database's clock."""
     with role_cursor(SPIKE_CHECK.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
-        cursor.execute(SPIKES, {"now": now})
+        cursor.execute(FIND_SPIKES, {"now": now})
         return [Spike(*row) for row in cursor.fetchall()]
+
+
+def record_spikes(now: datetime | None = None) -> Mapping[str, int]:
+    """Records an alert for each spike that isn't in its cooldown. `now` is the database's clock."""
+    with role_cursor(SPIKE_CHECK.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
+        cursor.execute(RECORD_SPIKES, {"now": now})
+        return {"spikes": cursor.rowcount}

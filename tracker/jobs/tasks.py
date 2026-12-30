@@ -31,6 +31,6 @@ def not_built() -> Mapping[str, int]:
 
 rollup = scheduled(schedule.ROLLUP, roll_up)
 alert_check = scheduled(schedule.ALERT_CHECK, check_alerts)
-spike_check = scheduled(schedule.SPIKE_CHECK, not_built)  # phase 6c: jobs.spikes only finds them so far
+spike_check = scheduled(schedule.SPIKE_CHECK, not_built)  # phase 6c: jobs.spikes needs complete counts first
 audit_export = scheduled(schedule.AUDIT_EXPORT, not_built)  # phase 8a
 cleanup = scheduled(schedule.CLEANUP, not_built)  # phase 7a
