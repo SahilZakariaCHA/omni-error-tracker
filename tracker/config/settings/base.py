@@ -44,7 +44,7 @@ DATABASES = {
     }
 }
 
-# Added to OPTIONS by the services that use them (the receiver). Migrations and admin commands don't.
+# Added to OPTIONS by the receiver and the jobs. Migrations and admin commands don't use them.
 # They end a connection to a database that stops answering within seconds, not after the operating
 # system's minutes of TCP retransmission (libpq connection parameters):
 # - connect_timeout ends a new connection that gets no answer. libpq's smallest useful value is 2.
