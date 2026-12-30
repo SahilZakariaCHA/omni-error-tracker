@@ -464,7 +464,7 @@ def test_two_reports_for_one_issue_wait_for_each_other_and_both_count(status: st
 
 @pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
 def test_a_report_that_waits_for_a_resolve_reopens_the_issue() -> None:
-    """It must read the status under the lock. Read before, the issue would stay resolved with a new event."""
+    """It must read the status after the wait, or the issue would stay resolved with a new event."""
     key = key_info()
     report = report_of("good/no_optional_fields.json")
     assert write(key, report)
@@ -477,6 +477,27 @@ def test_a_report_that_waits_for_a_resolve_reopens_the_issue() -> None:
     issue = Issue.objects.get()
     assert (issue.status, issue.event_count) == ("unresolved", 2)
     assert issue.regressed_at is not None
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_a_resolve_waits_once_a_report_has_read_the_status() -> None:
+    """Between the two, a resolve would go unseen: the report would count on a resolved issue, not reopen it.
+    Only the lock stops that, so this holds the lock and nothing more when the resolve starts."""
+    key = key_info()
+    report = report_of("good/no_optional_fields.json")
+    assert write(key, report)
+    with ThreadPoolExecutor(1) as pool, session_as("screens") as screens:
+        with transaction.atomic():
+            with as_receiver(), connection.cursor() as cursor:
+                cursor.execute(store.LOCK_ISSUE, [key.app_id, key.environment, contract().fingerprint(report)])
+                assert cursor.fetchone()[1] == "unresolved"
+            resolve = pool.submit(screens.execute, "UPDATE issues SET status = 'resolved', resolved_at = now(), "
+                                                   "resolved_by = 'subject-1' RETURNING event_count")
+            wait_until_blocked_by(backend_pid())
+            assert write(key, report)
+            assert not resolve.done()
+        assert resolve.result(timeout=10).fetchone() == (2,)
+        screens.commit()
 
 
 @pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
