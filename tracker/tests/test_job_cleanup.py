@@ -1,32 +1,46 @@
 """The retention cleanup (step 6, phases 7a and 7b), as the cleanup role. Fake data only."""
 
+import json
 import logging
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from inspect import signature
 from itertools import count
+from types import SimpleNamespace
 
 import pytest
-from django.db import connection
+from django.core.management import CommandError, call_command
+from django.db import connection, transaction
 from django.utils import timezone
 
 from alerts.models import AlertLog
 from config.database import WrongRole
 from errors.models import App, Event, Issue, IssueHourlyCount
 from jobs import cleanup, tasks
-from jobs.cleanup import STEPS, clean_up
+from jobs.cleanup import STEPS, clean_up, would_delete
 from jobs.runner import Incomplete, run
 from jobs.schedule import CLEANUP
+from receiver import store
 from tests.helpers import (
+    COMMITTING_APPS,
+    FRAMES,
     an_app,
     an_audit_row,
     an_event,
     an_export,
     an_issue,
     as_role,
+    backend_pid,
+    in_its_own_session,
     logged_in_as,
+    session_as,
+    wait_until_blocked_by,
 )
 from tests.receiver_support import a_key
+from tests.test_receiver_write import contract, key_info, report_of, write
 
 pytestmark = pytest.mark.django_db
 NOW = datetime(2026, 12, 21, 3, 15, tzinfo=UTC)
@@ -35,7 +49,9 @@ HOUR = timedelta(hours=1)
 DAY = timedelta(hours=24)
 EVENTS_KEPT, COUNTS_KEPT, ALERTS_KEPT = 90 * DAY, 395 * DAY, 395 * DAY
 EXPIRED = NOW - EVENTS_KEPT - MOMENT
-NOTHING = {"events": 0, "issues": 0, "hourly_counts": 0, "alerts": 0}
+TABLES = ("events", "issues", "hourly_counts", "alerts")
+NOTHING = {**dict.fromkeys(TABLES, 0), "skipped": 0}
+ONE_OF_EACH = {**NOTHING, **dict.fromkeys(TABLES, 1)}
 UNTOUCHABLE = ("audit_log", "audit_exports", "apps", "app_keys")
 _numbers = count()
 
@@ -139,7 +155,7 @@ def test_each_table_follows_its_own_setting(app, settings) -> None:
         an_event(issue, received_at=at)
         IssueHourlyCount.objects.create(issue=issue, hour=at, count=1)
         an_alert(issue, at)
-    assert cleaned(now) == {"events": 5, "issues": 0, "hourly_counts": 3, "alerts": 1}
+    assert cleaned(now) == {**NOTHING, "events": 5, "hourly_counts": 3, "alerts": 1}
 
 
 def test_an_issue_with_one_remaining_event_stays(app) -> None:
@@ -176,7 +192,7 @@ def test_apps_keys_and_the_audit_tables_are_untouched(app) -> None:
     an_alert(live, old)
     before = {table: contents(table) for table in UNTOUCHABLE}
     assert all(before.values())
-    assert cleaned() == dict.fromkeys(NOTHING, 1)
+    assert cleaned() == ONE_OF_EACH
     assert {table: contents(table) for table in UNTOUCHABLE} == before
 
 
@@ -187,7 +203,7 @@ def test_every_batch_is_deleted(app, small_batches) -> None:
         issue_last_seen(app, EXPIRED - HOUR)
         IssueHourlyCount.objects.create(issue=live, hour=now - COUNTS_KEPT - (n + 1) * HOUR, count=1)
         an_alert(live, now - ALERTS_KEPT - (n + 1) * HOUR)
-    assert cleaned(now) == dict.fromkeys(NOTHING, 5)
+    assert cleaned(now) == {**NOTHING, **dict.fromkeys(TABLES, 5)}
     assert (left(Issue), Event.objects.count()) == ({live.id}, 1)
     assert cleaned(now) == NOTHING
 
@@ -210,7 +226,7 @@ def test_it_stops_at_its_time_limit_and_the_next_run_carries_on(app, small_batch
     assert Event.objects.filter(issue=issue).count() == 3
     [(level, line)] = lines()
     assert (level, line.split(" seconds=")[0]) == ("WARNING", "job=jobs.cleanup status=incomplete")
-    assert line.endswith(" events=4 issues=0 hourly_counts=0 alerts=0")
+    assert line.endswith(" events=4 issues=0 hourly_counts=0 alerts=0 skipped=0")
     assert cleaned() == {**NOTHING, "events": 3}
 
 
@@ -256,5 +272,181 @@ def test_the_scheduled_task_uses_the_databases_clock_and_logs_only_numbers(lines
         tasks.cleanup()
     [(level, line)] = lines()
     assert (level, line.split(" seconds=")[0]) == ("INFO", "job=jobs.cleanup status=ok")
-    assert line.split(" ", 3)[3] == "events=1 issues=0 hourly_counts=0 alerts=0"
+    assert line.split(" ", 3)[3] == "events=1 issues=0 hourly_counts=0 alerts=0 skipped=0"
     assert Event.objects.count() == 1
+
+
+# Locked issues, on two real connections. The receiver uses the database's clock, so these tests do too.
+
+committing = pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+
+
+def long_ago() -> datetime:
+    return timezone.now() - EVENTS_KEPT - DAY
+
+
+def scheduled_run() -> None:
+    with logged_in_as("cleanup"):
+        run(CLEANUP, clean_up)
+
+
+def results(line: str) -> str:
+    return line.split(" ", 1)[1].split(" seconds=")[0] + " " + line.split(" ", 3)[3]
+
+
+@committing
+def test_an_expired_issue_that_comes_back_while_cleanup_waits_stays(app, lines) -> None:
+    """The batch was chosen before the report. Only the cutoff in the delete itself can spare the issue."""
+    issues = [issue_last_seen(app, long_ago()) for _ in range(5)]
+    back = issues[2]
+    with ThreadPoolExecutor(1) as pool, session_as("receiver") as receiver:
+        receiver.execute(store.LOCK_ISSUE, [app.id, back.environment, back.fingerprint])
+        cleaning = in_its_own_session(pool, scheduled_run)
+        wait_until_blocked_by(receiver.info.backend_pid)
+        receiver.execute(store.INSERT_EVENT, [back.id, app.id, back.environment, uuid.uuid4(), None, "/sample/<id>",
+                                              json.dumps(FRAMES), timezone.now(), False])
+        receiver.execute(store.COUNT_EVENT, [back.id])
+        receiver.commit()
+        cleaning.result(timeout=20)
+    assert left(Issue) == {back.id}
+    assert Event.objects.get().issue_id == back.id
+    assert [results(line) for _, line in lines()] == [
+        "status=ok events=0 issues=4 hourly_counts=0 alerts=0 skipped=0"]
+
+
+@committing
+@pytest.mark.parametrize(("setting", "milliseconds"), [("LOCK_TIMEOUT_MS", 200), ("STATEMENT_TIMEOUT_MS", 500)])
+def test_a_batch_that_stays_locked_is_skipped_and_every_other_one_goes(
+        app, small_batches, lines, monkeypatch, setting: str, milliseconds: int) -> None:
+    """Many short waits can also add up to the statement's own timeout. The next run deletes the rest."""
+    monkeypatch.setattr(cleanup, setting, milliseconds)
+    issues = [issue_last_seen(app, long_ago()) for _ in range(7)]
+    with ThreadPoolExecutor(1) as pool, session_as("receiver") as receiver:
+        receiver.execute(store.LOCK_ISSUE, [app.id, "production", issues[3].fingerprint])
+        in_its_own_session(pool, scheduled_run).result(timeout=20)
+        assert left(Issue) == {issues[2].id, issues[3].id}
+        receiver.rollback()
+    scheduled_run()
+    assert left(Issue) == set()
+    assert [results(line) for _, line in lines()] == [
+        "status=ok events=0 issues=5 hourly_counts=0 alerts=0 skipped=1",
+        "status=ok events=0 issues=2 hourly_counts=0 alerts=0 skipped=0"]
+
+
+def expired_issue_of(report: dict) -> tuple:
+    """The report's key, and an expired issue with the same fingerprint."""
+    key = key_info()
+    fingerprint = contract().fingerprint(contract().scrub(report)[0])
+    return key, an_issue(App.objects.get(), fingerprint=fingerprint, first_seen=long_ago(), last_seen=long_ago())
+
+
+def assert_stored_as_a_new_issue(old: Issue) -> None:
+    stored = Issue.objects.get()
+    assert (stored.id != old.id, stored.event_count, Event.objects.get().issue_id) == (True, 1, stored.id)
+
+
+@committing
+def test_a_report_that_arrives_during_the_delete_waits_and_is_stored(monkeypatch) -> None:
+    """The delete is held open until the receiver is seen waiting for it. Its insert then finds no issue, and adds one."""
+    report = report_of("good/request.json")
+    key, old = expired_issue_of(report)
+    delete, writing = cleanup._delete, []
+
+    def held_open(*arguments) -> int:
+        with transaction.atomic():
+            gone = delete(*arguments)
+            writing.append(in_its_own_session(pool, lambda: write(key, report)))
+            wait_until_blocked_by(backend_pid())
+            return gone
+
+    monkeypatch.setattr(cleanup, "_delete", held_open)
+    with ThreadPoolExecutor(1) as pool, logged_in_as("cleanup"):
+        assert clean_up() == {**NOTHING, "issues": 1}
+        assert writing[0].result(timeout=10)
+    assert_stored_as_a_new_issue(old)
+
+
+@committing
+def test_a_report_that_loses_the_race_is_stored_by_its_retry(monkeypatch) -> None:
+    """The issue goes after the receiver's insert found it, and before the receiver locks it."""
+    report = report_of("good/request.json")
+    key, old = expired_issue_of(report)
+    real_cursor = store._cursor
+
+    @contextmanager
+    def cursor_that_cleanup_overtakes():
+        with real_cursor() as cursor:
+            def execute(query: str, params: list) -> None:
+                if query == store.LOCK_ISSUE:
+                    in_its_own_session(pool, scheduled_run).result(timeout=10)
+                cursor.execute(query, params)
+
+            yield SimpleNamespace(execute=execute, fetchone=cursor.fetchone)
+
+    with ThreadPoolExecutor(1) as pool, monkeypatch.context() as patch:
+        patch.setattr(store, "_cursor", cursor_that_cleanup_overtakes)
+        with pytest.raises(store.Unavailable, match="^IssueGone "):
+            write(key, report)
+    assert (Issue.objects.count(), Event.objects.count()) == (0, 0)
+    assert write(key, report)
+    assert_stored_as_a_new_issue(old)
+
+
+# The dry run.
+
+def one_of_each(app: App, now: datetime) -> None:
+    """Something to delete from every table and something to keep. One issue's events have all expired but are still there."""
+    live = issue_last_seen(app, now, now - EVENTS_KEPT - HOUR, now)
+    issue_last_seen(app, now - EVENTS_KEPT - HOUR, now - EVENTS_KEPT - HOUR, now - EVENTS_KEPT - HOUR)
+    issue_last_seen(app, now - EVENTS_KEPT - HOUR)
+    issue_last_seen(app, now - EVENTS_KEPT - HOUR, now - EVENTS_KEPT + HOUR)
+    for age in (COUNTS_KEPT + HOUR, DAY):
+        IssueHourlyCount.objects.create(issue=live, hour=now - age, count=1)
+        an_alert(live, now - age)
+
+
+@committing
+def test_the_dry_run_deletes_nothing_and_its_numbers_are_the_real_runs(app) -> None:
+    now = NOW.replace(minute=0)
+    one_of_each(app, now)
+    before = {model: left(model) for model in (Event, Issue, IssueHourlyCount, AlertLog)}
+    with logged_in_as("cleanup"):
+        expected = would_delete(now)
+    assert {model: left(model) for model in before} == before
+    assert expected == {"events": 3, "issues": 2, "hourly_counts": 1, "alerts": 1}
+    with logged_in_as("cleanup"):
+        assert clean_up(now) == {**expected, "skipped": 0}
+
+
+@committing
+def test_the_dry_runs_hourly_counts_include_those_that_go_with_their_issue(app) -> None:
+    """The role can't read which issue a count belongs to, so it can't leave them out. The rows that go are the same."""
+    now = NOW.replace(minute=0)
+    issue = issue_last_seen(app, now - EVENTS_KEPT - HOUR)
+    IssueHourlyCount.objects.create(issue=issue, hour=now - COUNTS_KEPT - HOUR, count=1)
+    with logged_in_as("cleanup"):
+        assert would_delete(now)["hourly_counts"] == 1
+        assert clean_up(now) == {**NOTHING, "issues": 1}
+    assert not IssueHourlyCount.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[*COMMITTING_APPS, "jobs"])
+def test_the_command_prints_the_dry_run(app, capsys) -> None:
+    one_of_each(app, timezone.now().replace(minute=0, second=0, microsecond=0))
+    before = left(Event)
+    with logged_in_as("cleanup"):
+        call_command("cleanup_reports", "--dry-run")
+    printed = capsys.readouterr().out
+    assert [line.split()[:2] for line in printed.splitlines() if line.startswith("  ")] == [
+        ["events", "3"], ["issues", "2"], ["hourly_counts", "1"], ["alerts", "1"]]
+    assert left(Event) == before
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[*COMMITTING_APPS, "jobs"])
+def test_the_command_does_nothing_without_dry_run_or_as_another_role(app) -> None:
+    issue_last_seen(app, long_ago(), long_ago())
+    with logged_in_as("cleanup"), pytest.raises(CommandError, match="--dry-run"):
+        call_command("cleanup_reports")
+    with logged_in_as("worker"), pytest.raises(CommandError, match="WrongRole"):
+        call_command("cleanup_reports", "--dry-run")
+    assert (Event.objects.count(), Issue.objects.count()) == (1, 1)

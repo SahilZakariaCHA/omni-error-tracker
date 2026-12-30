@@ -10,15 +10,22 @@ from time import monotonic, sleep
 from typing import Any, NamedTuple
 
 from django.conf import settings
+from django.db import Error as DatabaseError
+from psycopg.errors import LockNotAvailable, QueryCanceled
 
 from config.database import role_cursor
 from jobs.runner import Incomplete
 from jobs.schedule import CLEANUP, MINUTE
 
 STATEMENT_TIMEOUT_MS = 30_000  # for one batch
+DRY_RUN_TIMEOUT_MS = 300_000  # it counts a whole table at once
 LOCK_TIMEOUT_MS = 5000
 PAUSE_SECONDS = 0.1  # after each batch, so the receiver's writes get their turn
 STOP_AFTER_SECONDS = 30 * MINUTE  # below the job's soft limit, or `incomplete` would never be logged
+
+# Days are 24 hours: '1 day' follows the session's time zone, and can be 23 or 25.
+CUTOFF = "COALESCE(%(now)s::timestamptz, now()) - %(days)s * interval '24 hours'"
+HAS_NO_EVENTS = "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.issue_id = issues.id{})"
 
 
 class Step(NamedTuple):
@@ -30,19 +37,18 @@ class Step(NamedTuple):
     setting: str  # its retention, in days
     batch: int
     also: str = ""  # what else must hold
+    also_in_dry_run: str = ""  # the same, when the steps before it have deleted nothing
 
     @property
     def expired(self) -> str:
-        """Days are 24 hours: '1 day' follows the session's time zone, and can be 23 or 25."""
-        return (f"{self.column} < COALESCE(%(now)s::timestamptz, now()) - %(days)s * interval '24 hours' "
-                f"{self.also}")
+        return f"{self.column} < {CUTOFF} {self.also}"
 
 
 # In this order: an issue can go only after its events. Its hourly counts go with it, and its alerts stay without it.
 STEPS = (
     Step("events", "events", "received_at", "EVENT_RETENTION_DAYS", 5000),
     Step("issues", "issues", "last_seen", "EVENT_RETENTION_DAYS", 500,
-         "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.issue_id = issues.id)"),
+         HAS_NO_EVENTS.format(""), HAS_NO_EVENTS.format(f" AND e.received_at >= {CUTOFF}")),
     Step("hourly_counts", "issue_hourly_counts", "hour", "HOURLY_COUNT_RETENTION_DAYS", 500),
     Step("alerts", "alert_log", "created_at", "ALERT_LOG_RETENTION_DAYS", 500),
 )
@@ -51,10 +57,11 @@ STEPS = (
 def clean_up(now: datetime | None = None) -> Mapping[str, int]:
     """Deletes what has expired, and returns how many rows of each kind. `now` is the database's clock.
 
-    Raises Incomplete, with the counts so far, if it isn't done after 30 minutes. The next run carries on.
+    A batch that times out is rolled back and counted as skipped, and the run moves on to the IDs after it, so
+    one locked row can't hold it up. The next run tries it again. Raises Incomplete, with the counts so far, if it isn't done after 30 minutes. The next run carries on.
     """
     deadline = monotonic() + STOP_AFTER_SECONDS
-    counts = {step.name: 0 for step in STEPS}
+    counts = {**{step.name: 0 for step in STEPS}, "skipped": 0}
     for step in STEPS:
         values = {"now": now, "days": getattr(settings, step.setting)}
         # Read once, so rows that expire during the run are left for the next.
@@ -65,10 +72,29 @@ def clean_up(now: datetime | None = None) -> Mapping[str, int]:
             ids = _next_batch(step, {**values, "last": last, "highest": highest})
             if not ids:
                 break
-            counts = {**counts, step.name: counts[step.name] + _delete(step, {**values, "ids": ids})}
+            deleted = _delete(step, {**values, "ids": ids})
+            name, more = ("skipped", 1) if deleted is None else (step.name, deleted)
+            counts = {**counts, name: counts[name] + more}
             last = ids[-1]
             sleep(PAUSE_SECONDS)
     return counts
+
+
+def would_delete(now: datetime | None = None) -> Mapping[str, int]:
+    """How many rows of each kind a run would delete. Deletes nothing: Postgres refuses any write in it.
+
+    The hourly counts include those a run would delete with their issue, because the role can't tell them apart.
+    A run doesn't count those, so its number can be lower.
+    """
+    with role_cursor(CLEANUP.role, timeout_ms=DRY_RUN_TIMEOUT_MS) as cursor:
+        cursor.execute("SELECT set_config('transaction_read_only', 'on', true)")
+        return {step.name: _count(cursor, step, {"now": now, "days": getattr(settings, step.setting)})
+                for step in STEPS}
+
+
+def _count(cursor: Any, step: Step, values: Mapping[str, Any]) -> int:
+    cursor.execute(f"SELECT count(*) FROM {step.table} WHERE {step.column} < {CUTOFF} {step.also_in_dry_run}", values)
+    return cursor.fetchone()[0]
 
 
 def _highest(step: Step, values: Mapping[str, Any]) -> int:
@@ -85,13 +111,19 @@ def _next_batch(step: Step, values: Mapping[str, Any]) -> list[int]:
         return [row[0] for row in cursor.fetchall()]
 
 
-def _delete(step: Step, values: Mapping[str, Any]) -> int:
-    """Deletes one batch in its own transaction. Returns how many rows went.
+def _delete(step: Step, values: Mapping[str, Any]) -> int | None:
+    """Deletes one batch in its own transaction. Returns how many rows went, or None if it timed out and none did.
 
     It repeats the cutoff. If a report arrives for an issue as this waits for its lock, Postgres checks that
     condition again on the new row, but not the query that chose the batch.
     """
-    with role_cursor(CLEANUP.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
-        cursor.execute("SELECT set_config('lock_timeout', %s, true)", [str(LOCK_TIMEOUT_MS)])
-        cursor.execute(f"DELETE FROM {step.table} WHERE id = ANY(%(ids)s) AND {step.expired}", values)
-        return cursor.rowcount
+    try:
+        with role_cursor(CLEANUP.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
+            cursor.execute("SELECT set_config('lock_timeout', %s, true)", [str(LOCK_TIMEOUT_MS)])
+            cursor.execute(f"DELETE FROM {step.table} WHERE id = ANY(%(ids)s) AND {step.expired}", values)
+            return cursor.rowcount
+    except DatabaseError as error:
+        # Several waits, each short enough, can also add up to the statement's timeout.
+        if isinstance(error.__cause__, (LockNotAvailable, QueryCanceled)):
+            return None
+        raise

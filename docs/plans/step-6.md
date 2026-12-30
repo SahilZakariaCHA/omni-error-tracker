@@ -137,9 +137,11 @@ Both kinds are stored by **one SQL statement**, so both are judged by the same s
 
 Each batch holds up to 5,000 events, or up to 500 rows of the other tables. It is chosen by a separate query, in ID order, after the last ID of the batch before and up to the highest expired ID, which is read once at the start of each step. The delete then names those IDs **and repeats the cutoff**.
 
-**If a batch times out waiting for a lock, it is rolled back and the run moves on to the IDs after it.** So a run can't loop on one locked row. The run's line counts the skipped batches, and the next day's run tries them again.
+**If a batch times out waiting for a lock, it is rolled back and the run moves on to the IDs after it.** So a run can't loop on one locked row. The run's line counts the skipped batches, and the next day's run tries them again. The same goes for a batch that reaches the statement timeout, because several waits, each short enough, can add up to it.
 
-It stops after 30 minutes and logs `incomplete`; the next run carries on. If the receiver is writing to an issue as cleanup deletes it, one waits for the other's row lock. Either `last_seen` has moved and the delete skips it, which works only because the delete repeats the cutoff (Postgres rechecks that condition after the wait, but not the query that chose the batch), or the receiver finds the issue gone and answers 503, and the catcher's retry stores it. Step 4 built that path (`IssueGone`).
+**The dry run** counts in one read-only transaction. Its hourly counts include those a real run would delete with their issue and so doesn't count, because the role can't read which issue a count belongs to. They differ only for an expired issue that also has counts older than their own retention.
+
+It stops after 30 minutes and logs `incomplete`; the next run carries on. If the receiver is writing to an issue as cleanup deletes it, one waits for the other's row lock. Either `last_seen` has moved and the delete skips it, which works only because the delete repeats the cutoff (Postgres rechecks that condition after the wait, but not the query that chose the batch), or the receiver's insert waits for the delete and then stores the report under a new issue, or, if the issue goes between its insert and its lock, the receiver finds it gone and answers 503, and the catcher's retry stores it. Step 4 built that path (`IssueGone`).
 
 **Audit export.** Up to 50,000 rows per file, repeated until none are left.
 
