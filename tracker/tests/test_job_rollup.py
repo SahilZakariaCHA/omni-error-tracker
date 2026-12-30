@@ -114,10 +114,11 @@ def test_a_late_event_in_the_previous_hour_is_picked_up(issue) -> None:
 
 
 def test_older_counts_stay_after_their_events_are_deleted(issue) -> None:
+    """One event is left, so a rollup that counted the old hour again would store 1."""
     events_at(issue, OLDER, OLDER + SECOND, CURRENT)
     rolled_up(OLDER + timedelta(minutes=30))
     assert counts(issue) == {OLDER: 2}
-    Event.objects.filter(received_at__lt=PREVIOUS).delete()
+    Event.objects.filter(received_at=OLDER).delete()
     rolled_up()
     assert counts(issue) == {OLDER: 2, CURRENT: 1}
 
