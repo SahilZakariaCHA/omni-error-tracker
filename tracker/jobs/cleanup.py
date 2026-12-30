@@ -4,7 +4,7 @@ Deleting can't be undone. The role can't reach apps, keys or the audit tables, a
 issue that still has events. Everything else rests on the conditions here.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import datetime
 from time import monotonic, sleep
 from typing import Any, NamedTuple
@@ -58,26 +58,47 @@ def clean_up(now: datetime | None = None) -> Mapping[str, int]:
     """Deletes what has expired, and returns how many rows of each kind. `now` is the database's clock.
 
     A batch that times out is rolled back and counted as skipped, and the run moves on to the IDs after it, so
-    one locked row can't hold it up. The next run tries it again. Raises Incomplete, with the counts so far, if it isn't done after 30 minutes. The next run carries on.
+    one locked row can't hold it up. A step that fails doesn't stop the ones after it, and the first error is
+    raised at the end. Raises Incomplete, with the counts so far, if it isn't done after 30 minutes. The next run
+    carries on.
     """
     deadline = monotonic() + STOP_AFTER_SECONDS
     counts = {**{step.name: 0 for step in STEPS}, "skipped": 0}
+    failures: list[DatabaseError] = []
     for step in STEPS:
-        values = {"now": now, "days": getattr(settings, step.setting)}
-        # Read once, so rows that expire during the run are left for the next.
-        last, highest = 0, _highest(step, values)
-        while last < highest:
-            if monotonic() >= deadline:
-                raise Incomplete(counts)
-            ids = _next_batch(step, {**values, "last": last, "highest": highest})
-            if not ids:
-                break
-            deleted = _delete(step, {**values, "ids": ids})
-            name, more = ("skipped", 1) if deleted is None else (step.name, deleted)
-            counts = {**counts, name: counts[name] + more}
-            last = ids[-1]
-            sleep(PAUSE_SECONDS)
+        try:
+            for name, more in _batches(step, now, deadline):
+                counts = {**counts, name: counts[name] + more}
+        except DatabaseError as error:
+            failures = [*failures, error]
+        except _OutOfTime:
+            if not failures:
+                raise Incomplete(counts) from None
+            break
+    if failures:
+        raise failures[0]
     return counts
+
+
+class _OutOfTime(Exception):
+    """Raised between two batches."""
+
+
+def _batches(step: Step, now: datetime | None, deadline: float) -> Iterator[tuple[str, int]]:
+    """Deletes one step's batches. Yields what each adds to the counts."""
+    values = {"now": now, "days": getattr(settings, step.setting)}
+    # Read once, so rows that expire during the run are left for the next.
+    last, highest = 0, _highest(step, values)
+    while last < highest:
+        if monotonic() >= deadline:
+            raise _OutOfTime
+        ids = _next_batch(step, {**values, "last": last, "highest": highest})
+        if not ids:
+            return
+        deleted = _delete(step, {**values, "ids": ids})
+        yield ("skipped", 1) if deleted is None else (step.name, deleted)
+        last = ids[-1]
+        sleep(PAUSE_SECONDS)
 
 
 def would_delete(now: datetime | None = None) -> Mapping[str, int]:

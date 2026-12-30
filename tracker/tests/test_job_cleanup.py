@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.management import CommandError, call_command
-from django.db import connection, transaction
+from django.db import DataError, connection, transaction
 from django.utils import timezone
 
 from alerts.models import AlertLog
@@ -238,6 +238,27 @@ def test_the_time_limit_holds_for_all_steps_together(app, small_batches, monkeyp
     with as_role("cleanup"), pytest.raises(Incomplete) as stopped:
         clean_up(NOW)
     assert stopped.value.counts == {**NOTHING, "events": 3}
+
+
+@pytest.mark.parametrize("out_of_time", [False, True])
+def test_a_step_that_fails_does_not_stop_the_steps_after_it(app, lines, monkeypatch, out_of_time: bool) -> None:
+    """Or a query that fails every day would keep every other table from ever being cleaned. The run still fails."""
+    issue_last_seen(app, NOW, EXPIRED)
+    issue_last_seen(app, EXPIRED)
+    highest = cleanup._highest
+
+    def events_fail(step, values) -> int:
+        if step.name == "events":
+            raise DataError
+        return highest(step, values)
+
+    monkeypatch.setattr(cleanup, "_highest", events_fail)
+    if out_of_time:
+        monkeypatch.setattr(cleanup, "STOP_AFTER_SECONDS", 0)
+    with logged_in_as("cleanup"), pytest.raises(DataError):
+        run(CLEANUP, lambda: clean_up(NOW))
+    assert (Event.objects.count(), Issue.objects.count()) == (1, 2 if out_of_time else 1)
+    assert [line.split(" seconds=")[0] for _, line in lines()] == ["job=jobs.cleanup status=failed"]
 
 
 def test_the_limit_is_30_minutes_and_the_batches_are_the_plans() -> None:
