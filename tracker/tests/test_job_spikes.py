@@ -1,13 +1,15 @@
-"""The spike check (step 6, phases 6a and 6b), as the worker role: thresholds, baseline, start point, cooldown. Fake data only.
+"""The spike check (step 6, phases 6a to 6c), as the worker role: thresholds, baseline, start point, cooldown, and
+the wait for complete counts. Fake data only.
 
-The scheduled job doesn't record alerts yet: the wait for complete counts comes in phase 6c.
 Every test that expects no spike also has a matching issue that does spike in the same run.
 """
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
+from inspect import signature
 from itertools import count
 
 import pytest
@@ -17,8 +19,11 @@ from django.utils import timezone
 from alerts.models import AlertLog, AlertRule
 from config.database import WrongRole
 from errors.models import App, Event, Issue, IssueHourlyCount
+from jobs import spikes as spike_job
 from jobs import tasks
-from jobs.spikes import RECORD_SPIKES, find_spikes, record_spikes
+from jobs.runner import LOCK_SPACE, run
+from jobs.schedule import ROLLUP, SPIKE_CHECK
+from jobs.spikes import RECORD_SPIKES, check_spikes, find_spikes, record_spikes
 from tests.helpers import (
     COMMITTING_APPS,
     FRAMES,
@@ -38,6 +43,7 @@ MINUTE = timedelta(minutes=1)
 HOUR = timedelta(hours=1)
 DAY = timedelta(hours=24)
 MOMENT = timedelta(microseconds=1)
+PLANTED = "Fake-Patient-Zebra-1234"
 _numbers = count()
 
 
@@ -385,10 +391,122 @@ def test_two_checks_at_once_record_a_spike_once() -> None:
     assert spike_alerts() == [(issue.id, CURRENT, "pending")]
 
 
-def test_the_scheduled_job_records_no_alert_yet(app) -> None:
-    """Until 6c, hours missing after an outage would look like quiet ones."""
-    issue = an_issue_with(app, 50, at=timezone.now() - MINUTE)
-    assert spikes(None) == {issue.id: (50, 0)}
-    with logged_in_as("worker"), pytest.raises(NotImplementedError):
-        tasks.spike_check()
+# Complete counts. The check waits for the rollup's lock and runs the rollup itself first (D8).
+
+def steady_events(app: App, last_hour: int = STEADY, now: datetime = NOW) -> Issue:
+    """3 days old: 30 events in each hour and this many in the last 60 minutes, and no hourly count stored."""
+    issue = an_issue_with(app, last_hour, at=now, first_seen=now - 3 * DAY)
+    for n in range(1, 73):
+        add_events(issue, STEADY, now - n * HOUR)
+    return issue
+
+
+def scheduled_run(now: datetime | None = NOW, *, wait_ms: int = 10_000) -> None:
+    with logged_in_as("worker"):
+        run(SPIKE_CHECK, lambda: check_spikes(now, wait_ms=wait_ms))
+
+
+@pytest.fixture
+def lines(caplog):
+    caplog.set_level(logging.DEBUG)
+    return lambda: [record.getMessage().split(" seconds=")[0] for record in caplog.records if record.name == "jobs"]
+
+
+@pytest.fixture
+def rollup_running():
+    """Another session that holds the rollup's lock."""
+    with session_as("worker") as session:
+        session.autocommit = True
+        session.execute("SELECT pg_advisory_lock(%s, %s)", [LOCK_SPACE, ROLLUP.lock])
+        yield session
+
+
+def release(session) -> None:
+    session.execute("SELECT pg_advisory_unlock(%s, %s)", [LOCK_SPACE, ROLLUP.lock])
+
+
+def is_free(job) -> bool:
+    with session_as("worker") as other:
+        return other.execute("SELECT pg_try_advisory_lock(%s, %s)", [LOCK_SPACE, job.lock]).fetchone()[0]
+
+
+def test_with_no_counts_every_hour_is_filled_first(app, lines) -> None:
+    """Without that, every past hour would look quiet, and the steady issue would alert."""
+    steady, rising = steady_events(app), steady_events(app, 5 * STEADY)
+    assert set(spikes()) == {steady.id, rising.id}
+    scheduled_run()
+    assert spike_alerts() == [(rising.id, CURRENT, "pending")]
+    assert IssueHourlyCount.objects.filter(issue=steady, count=STEADY).count() == 73
+    assert lines() == ["job=jobs.spike_check status=ok"]
+
+
+def test_while_the_rollup_keeps_its_lock_nothing_is_checked(app, lines, rollup_running) -> None:
+    steady_events(app)
+    rising = steady_events(app, 5 * STEADY)
+    scheduled_run(wait_ms=200)
+    assert lines() == ["job=jobs.spike_check status=counts_not_ready"]
     assert not AlertLog.objects.exists()
+    assert not IssueHourlyCount.objects.exists()
+    release(rollup_running)
+    scheduled_run()
+    assert spike_alerts() == [(rising.id, CURRENT, "pending")]
+
+
+def test_when_the_rollup_frees_its_lock_during_the_wait_the_check_runs(app, lines, rollup_running) -> None:
+    steady_events(app)
+    rising = steady_events(app, 5 * STEADY)
+
+    def free_it_once_waited_for() -> None:
+        wait_until_blocked_by(rollup_running.info.backend_pid)
+        release(rollup_running)
+
+    with ThreadPoolExecutor(1) as pool:
+        freed = pool.submit(free_it_once_waited_for)
+        scheduled_run()
+        freed.result(timeout=10)
+    assert spike_alerts() == [(rising.id, CURRENT, "pending")]
+    assert lines() == ["job=jobs.spike_check status=ok"]
+
+
+def test_the_wait_is_60_seconds_unless_told_otherwise() -> None:
+    assert signature(check_spikes).parameters["wait_ms"].default == 60_000
+
+
+def test_when_the_rollup_fails_there_is_no_alert(app, lines, caplog, monkeypatch) -> None:
+    rising = steady_events(app, 5 * STEADY)
+
+    def broken(now: datetime | None) -> None:
+        raise ValueError(PLANTED)
+
+    with monkeypatch.context() as patch, pytest.raises(ValueError, match=PLANTED):
+        patch.setattr(spike_job, "roll_up", broken)
+        scheduled_run()
+    assert lines() == ["job=jobs.spike_check status=failed"]
+    assert PLANTED not in caplog.text
+    assert not AlertLog.objects.exists()
+    assert is_free(ROLLUP)
+    assert is_free(SPIKE_CHECK)
+    scheduled_run()
+    assert spike_alerts() == [(rising.id, CURRENT, "pending")]
+
+
+def test_the_rollups_lock_is_held_for_the_rollup_only(app, monkeypatch) -> None:
+    free = []
+    monkeypatch.setattr(spike_job, "roll_up", lambda now: free.append(is_free(ROLLUP)))
+    monkeypatch.setattr(spike_job, "record_spikes", lambda now: free.append(is_free(ROLLUP)) or {})
+    scheduled_run()
+    assert free == [False, True]
+
+
+def test_the_scheduled_task_records_spikes_and_logs_only_numbers(lines, caplog) -> None:
+    planted = App.objects.create(name="planted-app", display_name=PLANTED)
+    now = timezone.now() - MINUTE  # the database's now() is when this test's transaction began
+    steady_events(planted, now=now)
+    rising = an_issue_with(planted, 50, at=now, error_type=PLANTED)
+    with logged_in_as("worker"):
+        tasks.spike_check()
+    assert [(issue, status) for issue, _, status in spike_alerts()] == [(rising.id, "pending")]
+    assert lines() == ["job=jobs.spike_check status=ok"]
+    assert caplog.messages[-1].endswith(" spikes=1")
+    assert PLANTED not in caplog.text
+    assert "planted-app" not in caplog.text

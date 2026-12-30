@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 
 from django.db import Error as DatabaseError
 from django.db import connection
+from psycopg.errors import LockNotAvailable
 
 from config.database import describe, role_cursor
 from jobs import logs
@@ -21,8 +22,15 @@ class LockLost(Exception):
     """The run no longer held its lock when it ended, so another may have run beside it."""
 
 
+class CountsNotReady(Exception):
+    """The run needs the rollup's counts, and couldn't make sure that they are complete. It did nothing."""
+
+
 def run(job: Job, work: Callable[[], Mapping[str, int]]) -> None:
-    """Does the work, which returns its row counts, and logs how it went. An error is logged and raised."""
+    """Does the work, which returns its row counts, and logs how it went.
+
+    An error is logged and raised, but CountsNotReady is only a warning: the next run tries again.
+    """
     started = time.monotonic()
     try:
         counts = _work_alone(job, work)
@@ -31,6 +39,8 @@ def run(job: Job, work: Callable[[], Mapping[str, int]]) -> None:
             logs.log_run(logging.WARNING, job.task, "skipped", seconds)
         else:
             logs.log_run(logging.INFO, job.task, "ok", seconds, counts)
+    except CountsNotReady:
+        logs.log_run(logging.WARNING, job.task, "counts_not_ready", time.monotonic() - started)
     except Exception as error:
         logs.log_failure(job.task, time.monotonic() - started, describe(error))
         raise
@@ -47,13 +57,33 @@ def _work_alone(job: Job, work: Callable[[], Mapping[str, int]]) -> Mapping[str,
         cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", [LOCK_SPACE, job.lock])
         if not cursor.fetchone()[0]:
             return None
+    return _then_unlock(job, work)
+
+
+def with_lock_of(job: Job, work: Callable[[], object], *, wait_ms: int) -> bool:
+    """Does another job's work under that job's lock. False, with nothing done, if the lock isn't free within the wait."""
     try:
-        counts = work()
+        # The statement timeout is longer than the wait, or it could end the wait first, with another error.
+        with role_cursor(job.role, timeout_ms=wait_ms + LOCK_TIMEOUT_MS) as cursor:
+            cursor.execute("SELECT set_config('lock_timeout', %s, true)", [str(wait_ms)])
+            cursor.execute("SELECT pg_advisory_lock(%s, %s)", [LOCK_SPACE, job.lock])
+    except DatabaseError as error:
+        if isinstance(error.__cause__, LockNotAvailable):
+            return False
+        raise
+    _then_unlock(job, work)
+    return True
+
+
+def _then_unlock[Result](job: Job, work: Callable[[], Result]) -> Result:
+    """Does the work under a lock this session holds, and frees it. Fails if the lock was lost on the way."""
+    try:
+        result = work()
     finally:
         held = _unlock(job)
     if not held:
         raise LockLost
-    return counts
+    return result
 
 
 def _unlock(job: Job) -> bool:

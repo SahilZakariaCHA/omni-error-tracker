@@ -1,7 +1,7 @@
 """The spike check: which issues have far more events than usual at this time of day (section 5 of the step 6 plan).
 
 A new or returned issue has quiet days behind it that say nothing about its usual rate, so it is compared only
-with hours since it began. Not scheduled yet: it needs complete counts, or hours missed in an outage look quiet (phase 6c).
+with hours since it began. An hour missed in an outage would look quiet too, so the check runs the rollup first.
 """
 
 from collections.abc import Mapping
@@ -11,9 +11,12 @@ from typing import NamedTuple
 
 from config.database import role_cursor
 from jobs.alerts import rule_for_issue
-from jobs.schedule import SPIKE_CHECK
+from jobs.rollup import roll_up
+from jobs.runner import CountsNotReady, with_lock_of
+from jobs.schedule import ROLLUP, SPIKE_CHECK
 
 STATEMENT_TIMEOUT_MS = 30_000
+ROLLUP_WAIT_MS = 60_000  # the rollup starts at the same moment, every 10 minutes
 
 # The last 60 minutes usually span two clock hours. Each has its own median over the 7 days before, and the
 # higher is the baseline, so a busy hour that begins or ends is not a spike. Days are 24 hours: '1 day' follows
@@ -69,6 +72,13 @@ class Spike(NamedTuple):
     baseline: Decimal
 
 
+def check_spikes(now: datetime | None = None, *, wait_ms: int = ROLLUP_WAIT_MS) -> Mapping[str, int]:
+    """Completes the hourly counts, then records the spikes. If the rollup fails or can't be run, records none."""
+    if not with_lock_of(ROLLUP, lambda: roll_up(now), wait_ms=wait_ms):
+        raise CountsNotReady
+    return record_spikes(now)
+
+
 def find_spikes(now: datetime | None = None) -> list[Spike]:
     """The issues that spike by their own app's thresholds, in a cooldown or not. `now` is the database's clock."""
     with role_cursor(SPIKE_CHECK.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
@@ -77,7 +87,7 @@ def find_spikes(now: datetime | None = None) -> list[Spike]:
 
 
 def record_spikes(now: datetime | None = None) -> Mapping[str, int]:
-    """Records an alert for each spike that isn't in its cooldown. `now` is the database's clock."""
+    """Records an alert for each spike that isn't in its cooldown. Only right on complete counts: see check_spikes."""
     with role_cursor(SPIKE_CHECK.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
         cursor.execute(RECORD_SPIKES, {"now": now})
         return {"spikes": cursor.rowcount}
