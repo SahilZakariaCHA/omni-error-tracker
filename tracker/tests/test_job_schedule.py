@@ -147,7 +147,7 @@ def test_beat_needs_only_the_broker_url() -> None:
     shown = json.loads(result.stdout)
     assert len(shown["entries"]) == len(PLAN)
     assert shown["django_configured"] is False
-    assert shown["loaded"] == ["jobs.schedule"]
+    assert shown["loaded"] == ["jobs.logs", "jobs.schedule"]
 
 
 def test_beat_ignores_djangos_settings_when_they_are_named() -> None:
@@ -155,7 +155,7 @@ def test_beat_ignores_djangos_settings_when_they_are_named() -> None:
     result = run("-c", SHOW_BEAT + "app.loader.import_default_modules()\n",
                  environment=beat_environment(DJANGO_SETTINGS_MODULE="config.settings.jobs"))
     assert result.returncode == 0, result.stderr[-2000:]
-    assert json.loads(result.stdout)["loaded"] == ["jobs.schedule"]
+    assert json.loads(result.stdout)["loaded"] == ["jobs.logs", "jobs.schedule"]
 
 
 COMMANDS = {

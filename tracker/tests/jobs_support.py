@@ -14,6 +14,10 @@ NOT_FOR_BEAT = ("DJANGO_", "TRACKER_", "KEY_HASH_", "RECEIVER_", "EVENT_", "HOUR
 WORKER_ENVIRONMENT = {"DJANGO_SETTINGS_MODULE": "config.settings.jobs", "TRACKER_DB_USER": "tracker_worker",
                       "TRACKER_DB_PASSWORD": "local-only-worker"}
 
+# For tests/job_probe.py, which only a worker loads: its tasks must not join the real ones here.
+PROBE_QUEUE = "probe"
+PLANTED = "Fake-Patient-Zebra-1234"
+
 
 def broker() -> redis.Redis:
     return redis.Redis.from_url(settings.JOBS_BROKER_URL, socket_timeout=5)

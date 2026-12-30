@@ -1,0 +1,36 @@
+"""A worker's app with test-only jobs, for the tests that need a real worker. Loaded by the worker."""
+
+from django.db import connection
+
+from jobs.celery_app import app
+from jobs.runner import run
+from jobs.schedule import Job
+from tests.jobs_support import PLANTED, PROBE_QUEUE
+
+PROBE = Job(task="probe.database_error", queue=PROBE_QUEUE, role="worker", lock=9001, interval=60, soft_limit=20,
+            hard_limit=30)
+
+
+def _bad_row() -> dict[str, int]:
+    """A database error whose own text quotes the value."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT %s::int", [PLANTED])
+    return {}
+
+
+@app.task(name=PROBE.task)
+def database_error() -> None:
+    run(PROBE, _bad_row)
+
+
+@app.task(name="probe.unwrapped")
+def unwrapped() -> None:
+    """An error that only Celery sees and logs."""
+    print(PLANTED)
+    _bad_row()
+
+
+@app.task(name="probe.done")
+def done() -> None:
+    run(Job(task="probe.done", queue=PROBE_QUEUE, role="worker", lock=9002, interval=60, soft_limit=20, hard_limit=30),
+        lambda: {"rows": 3})

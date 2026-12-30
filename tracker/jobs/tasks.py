@@ -3,39 +3,32 @@
 No retries and no late acknowledgement: the next scheduled run repeats the work.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from celery import Task
 
 from jobs import schedule
 from jobs.celery_app import app
+from jobs.runner import run
+
+Work = Callable[[], Mapping[str, int]]
 
 
-def scheduled(job: schedule.Job) -> Callable[[Callable[[], None]], Task]:
-    """Registers a function as this job's task, with its time limits."""
-    return app.task(name=job.task, soft_time_limit=job.soft_limit, time_limit=job.hard_limit)
+def scheduled(job: schedule.Job, work: Work) -> Task:
+    """Registers this work as the job's task, with its time limits."""
+    def task() -> None:
+        run(job, work)
+
+    return app.task(task, name=job.task, soft_time_limit=job.soft_limit, time_limit=job.hard_limit)
 
 
-@scheduled(schedule.ROLLUP)
-def rollup() -> None:
-    raise NotImplementedError  # phase 3a
+def not_built() -> Mapping[str, int]:
+    """Until a job's own phase, each of its runs logs `failed`, so none can look as if it worked."""
+    raise NotImplementedError
 
 
-@scheduled(schedule.ALERT_CHECK)
-def alert_check() -> None:
-    raise NotImplementedError  # phase 5a
-
-
-@scheduled(schedule.SPIKE_CHECK)
-def spike_check() -> None:
-    raise NotImplementedError  # phase 6a
-
-
-@scheduled(schedule.AUDIT_EXPORT)
-def audit_export() -> None:
-    raise NotImplementedError  # phase 8a
-
-
-@scheduled(schedule.CLEANUP)
-def cleanup() -> None:
-    raise NotImplementedError  # phase 7a
+rollup = scheduled(schedule.ROLLUP, not_built)  # phase 3a
+alert_check = scheduled(schedule.ALERT_CHECK, not_built)  # phase 5a
+spike_check = scheduled(schedule.SPIKE_CHECK, not_built)  # phase 6a
+audit_export = scheduled(schedule.AUDIT_EXPORT, not_built)  # phase 8a
+cleanup = scheduled(schedule.CLEANUP, not_built)  # phase 7a

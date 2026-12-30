@@ -13,6 +13,7 @@ from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 
 from config.broker import celery_settings, check_broker, refuse_celery_variables
+from jobs import logs  # noqa: F401  (connects the logging setup)
 
 MINUTE = 60
 DAY = 24 * 60 * MINUTE
@@ -20,10 +21,12 @@ DAY = 24 * 60 * MINUTE
 
 @dataclass(frozen=True, kw_only=True)
 class Job:
-    """When a job runs, on which queue, and how long it may take. Times in seconds."""
+    """When a job runs, on which queue, as which role, and how long it may take. Times in seconds."""
 
     task: str
     queue: str
+    role: str  # a TRACKER_DB_ROLES key
+    lock: int  # its own number for the lock that keeps two runs apart. Never reuse or change one
     interval: int
     soft_limit: float
     hard_limit: float
@@ -35,15 +38,18 @@ class Job:
                 "options": {"queue": self.queue, "expires": self.interval}}
 
 
-ROLLUP = Job(task="jobs.rollup", queue="jobs", interval=5 * MINUTE,
+ROLLUP = Job(task="jobs.rollup", queue="jobs", role="worker", lock=1, interval=5 * MINUTE,
              soft_limit=4 * MINUTE, hard_limit=4.5 * MINUTE)
-ALERT_CHECK = Job(task="jobs.alert_check", queue="jobs", interval=MINUTE, soft_limit=45, hard_limit=55)
-SPIKE_CHECK = Job(task="jobs.spike_check", queue="jobs", interval=10 * MINUTE,
+ALERT_CHECK = Job(task="jobs.alert_check", queue="jobs", role="worker", lock=2, interval=MINUTE,
+                  soft_limit=45, hard_limit=55)
+SPIKE_CHECK = Job(task="jobs.spike_check", queue="jobs", role="worker", lock=3, interval=10 * MINUTE,
                   soft_limit=8 * MINUTE, hard_limit=9 * MINUTE)
-AUDIT_EXPORT = Job(task="jobs.audit_export", queue="jobs", interval=DAY, at=crontab(hour=2, minute=15),
+AUDIT_EXPORT = Job(task="jobs.audit_export", queue="jobs", role="worker", lock=4, interval=DAY,
+                   at=crontab(hour=2, minute=15),
                    soft_limit=30 * MINUTE, hard_limit=35 * MINUTE)
 # It stops itself after 30 minutes and logs that it isn't finished, so its soft limit is above that.
-CLEANUP = Job(task="jobs.cleanup", queue="cleanup", interval=DAY, at=crontab(hour=3, minute=15),
+CLEANUP = Job(task="jobs.cleanup", queue="cleanup", role="cleanup", lock=5, interval=DAY,
+              at=crontab(hour=3, minute=15),
               soft_limit=35 * MINUTE, hard_limit=40 * MINUTE)
 JOBS = (ROLLUP, ALERT_CHECK, SPIKE_CHECK, AUDIT_EXPORT, CLEANUP)
 

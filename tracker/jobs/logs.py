@@ -1,0 +1,68 @@
+"""What the workers and beat log: one fixed line for each run, and no text from anyone else.
+
+A database error's text can quote a stored row, and Celery logs a failed job's error with its
+traceback. So only the lines made here keep their text. Every other line, whichever logger wrote
+it, keeps its level and error class. Loads no Django settings, because beat uses it too.
+"""
+
+import logging
+import sys
+from collections.abc import Mapping
+from typing import Any
+
+from billiard.util import get_logger as billiard_logger
+from celery.signals import setup_logging
+from celery.utils.log import LoggingProxy
+
+LOGGER = logging.getLogger("jobs")
+FORMAT = "%(asctime)s [%(process)d] [%(levelname)s] %(message)s"
+# The only lines that keep their text. Their values are job names, statuses and numbers from our code,
+# and what config.database.describe makes of an error.
+RUN = "job=%s status=%s seconds=%.1f%s"
+FAILURE = "job=%s status=failed seconds=%.1f error=%s"
+WITHHELD = "celery %s: details withheld (%s)"
+
+
+def _error_class(record: logging.LogRecord) -> str:
+    """Of the error being handled, or else of one given as an argument, as Celery often does."""
+    error = record.exc_info[1] if record.exc_info else None
+    if error is None and isinstance(record.args, tuple):
+        error = next((value for value in record.args if isinstance(value, BaseException)), None)
+    return type(error).__name__ if error is not None else "-"
+
+
+def withhold(record: logging.LogRecord) -> logging.LogRecord:
+    """A filter for the handler, where every logger's lines arrive, so no logger can be missed."""
+    if record.name == LOGGER.name and record.msg in (RUN, FAILURE):
+        return record
+    return logging.makeLogRecord({
+        "name": record.name, "levelno": record.levelno, "levelname": record.levelname, "created": record.created,
+        "msecs": record.msecs, "process": record.process, "msg": WITHHELD,
+        "args": (record.levelname.lower(), _error_class(record))})
+
+
+@setup_logging.connect
+def set_up(loglevel: int | None = None, **_: Any) -> None:
+    """Replaces Celery's own logging setup, which stays off while this is connected."""
+    handler = logging.StreamHandler(sys.__stderr__)
+    handler.setFormatter(logging.Formatter(FORMAT))
+    handler.addFilter(withhold)
+    root = logging.getLogger()
+    root.handlers = [handler]
+    root.setLevel(loglevel or logging.WARNING)
+    LOGGER.setLevel(logging.INFO)
+    # The process pool's logger passes nothing on to the root logger.
+    billiard_logger().handlers = [handler]
+    # What a library prints, or Python itself on a crash, is withheld as well.
+    sys.stdout = sys.stderr = LoggingProxy(logging.getLogger("celery.redirected"), logging.WARNING)
+
+
+def log_run(level: int, job: str, status: str, seconds: float, counts: Mapping[str, int] | None = None) -> None:
+    """A run's one line. The counts are numbers, or this fails."""
+    numbers = "".join(f" {name}={value:d}" for name, value in (counts or {}).items())
+    LOGGER.log(level, RUN, job, status, seconds, numbers)
+
+
+def log_failure(job: str, seconds: float, description: str) -> None:
+    """The line of a run that failed. The description comes from config.database.describe."""
+    LOGGER.error(FAILURE, job, seconds, description)

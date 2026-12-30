@@ -10,6 +10,7 @@ from celery import Celery
 from django.conf import settings
 
 from config.broker import celery_settings, refuse_celery_variables
+from jobs import logs  # noqa: F401  (connects the logging setup)
 
 refuse_celery_variables(os.environ)
 app = Celery("jobs", include=["jobs.tasks"], set_as_current=False)
