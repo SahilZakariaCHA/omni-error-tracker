@@ -98,9 +98,14 @@ def _count(cursor: Any, step: Step, values: Mapping[str, Any]) -> int:
 
 
 def _highest(step: Step, values: Mapping[str, Any]) -> int:
-    """The highest expired ID, or 0 if there is none."""
+    """The highest expired ID, or 0 if there is none.
+
+    OFFSET 0 makes Postgres find the expired rows first, by the index on their time. Without it, it walks the IDs
+    down from the newest, past every row that stays: on a large table that would time out, and nothing would go.
+    """
     with role_cursor(CLEANUP.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
-        cursor.execute(f"SELECT COALESCE(max(id), 0) FROM {step.table} WHERE {step.expired}", values)
+        cursor.execute("SELECT COALESCE(max(id), 0) FROM "
+                       f"(SELECT id FROM {step.table} WHERE {step.expired} OFFSET 0) expired", values)
         return cursor.fetchone()[0]
 
 
