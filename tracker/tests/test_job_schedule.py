@@ -184,6 +184,16 @@ def test_celerys_own_variables_stop_a_service_from_starting(service: str, variab
     assert "other-broker-password" not in output
 
 
+@pytest.mark.parametrize("variable", ["CELERY_BROKER_URL", "CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL"])
+@pytest.mark.parametrize(("code", "environment"), [(SHOW_WORKER, worker_environment), (SHOW_BEAT, beat_environment)],
+                         ids=["workers", "beat"])
+def test_no_connection_can_be_made_to_a_broker_celery_was_given(code: str, environment, variable: str) -> None:
+    """The app itself refuses to load, however it is started."""
+    result = run("-c", code, environment=environment(**{variable: OTHER_BROKER}))
+    assert result.stdout == ""  # the broker it would have used
+    assert f"{variable} must not be set" in result.stderr
+
+
 @pytest.mark.parametrize("option", ["--broker", "--result-backend"])
 @pytest.mark.parametrize("service", COMMANDS)
 def test_celerys_broker_option_stops_a_service_too(service: str, option: str) -> None:

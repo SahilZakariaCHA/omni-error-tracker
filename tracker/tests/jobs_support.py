@@ -9,6 +9,8 @@ import redis
 from django.conf import settings
 
 TRACKER = Path(__file__).resolve().parents[1]
+# A service that should have refused to start runs until this.
+RUN_SECONDS = 20
 # Every variable that could reach Django's settings or a secret. Beat must need none of them.
 NOT_FOR_BEAT = ("DJANGO_", "TRACKER_", "KEY_HASH_", "RECEIVER_", "EVENT_", "HOURLY_", "ALERT_", "AUDIT_")
 WORKER_ENVIRONMENT = {"DJANGO_SETTINGS_MODULE": "config.settings.jobs", "TRACKER_DB_USER": "tracker_worker",
@@ -41,4 +43,4 @@ def with_changes(environment: dict[str, str], changes: dict[str, str | None]) ->
 
 def run(*arguments: str, environment: dict[str, str]) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, *arguments], cwd=TRACKER, env=environment, capture_output=True,
-                          text=True, timeout=60, check=False)
+                          text=True, timeout=RUN_SECONDS, check=False)
