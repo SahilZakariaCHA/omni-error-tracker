@@ -42,7 +42,7 @@ TLS_OPTIONS = sorted(name for name in inspect.signature(redis.SSLConnection.__in
 WEAKENED = [
     "ssl_cert_reqs=none", "ssl_cert_reqs=optional", "ssl_check_hostname=false", "ssl_check_hostname=0",
     "ssl_check_hostname=No", "ssl%5Fcert%5Freqs=none", "%73sl_check_hostname=false", "SSL_CERT_REQS=none",
-    "ssl_exclude_verify_flags=VERIFY_X509_STRICT", "ssl_ciphers=ALL:@SECLEVEL=0", "ssl_min_version=768",
+    "ssl_exclude_verify_flags=VERIFY_X509_STRICT", "ssl_ciphers=ALL:%40SECLEVEL%3D0", "ssl_min_version=768",
     "ssl_cert_reqs=required&ssl_cert_reqs=none", f"{CA_FILE}&ssl_cert_reqs=none", "db=1&ssl_cert_reqs=none",
 ]
 
