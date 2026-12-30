@@ -1,8 +1,10 @@
 """Shared test helpers. All data is fake: sample apps, example routes, made-up subjects."""
 
 import threading
+import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 
 import psycopg
@@ -52,6 +54,18 @@ def as_role(role: str):
         yield cursor
         # Only on success: after an error, leaving the savepoint undoes the switch anyway.
         cursor.execute("RESET ROLE")
+
+
+@contextmanager
+def logged_in_as(role: str):
+    """For code that makes its own transactions: the whole session takes the role."""
+    with connection.cursor() as cursor:
+        cursor.execute(f"SET ROLE {connection.ops.quote_name(ROLES[role])}")
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("RESET ROLE")
 
 
 def refusal(role: str, statement: str, params: list | None = None) -> str:
@@ -152,3 +166,38 @@ def run_together(count: int, work: Callable[[psycopg.Connection], None]) -> list
         for conn in connections:
             conn.close()
     return errors
+
+
+def session_as(role: str) -> psycopg.Connection:
+    """A session logged in as one of the tracker's roles, with a transaction of its own."""
+    db = connection.settings_dict
+    return psycopg.connect(host=db["HOST"], port=db["PORT"], dbname=db["NAME"], user=ROLES[role],
+                           password=f"local-only-{role}", sslmode="disable")
+
+
+def in_its_own_session(pool: ThreadPoolExecutor, work: Callable[[], object]) -> Future:
+    """Runs work in a thread, where Django opens a second connection, and closes that."""
+    def run() -> object:
+        try:
+            return work()
+        finally:
+            connection.close()
+
+    return pool.submit(run)
+
+
+def wait_until_blocked_by(pid: int) -> None:
+    """Returns once some session waits for a lock that this one holds."""
+    with raw_connection() as watcher:
+        for _ in range(100):
+            if watcher.execute("SELECT count(*) FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))",
+                               [pid]).fetchone()[0]:
+                return
+            time.sleep(0.02)
+    raise AssertionError("nothing waited for the lock")
+
+
+def backend_pid() -> int:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_backend_pid()")
+        return cursor.fetchone()[0]

@@ -1,7 +1,6 @@
 """One run of a job: its role, its lock and its line (step 6, D2, D7 and D8). Fake data only."""
 
 import logging
-from contextlib import contextmanager
 
 import psycopg
 import pytest
@@ -10,20 +9,9 @@ from django.db import connection
 from config.database import WrongRole
 from jobs.runner import LOCK_SPACE, LockLost, run
 from jobs.schedule import CLEANUP, JOBS, ROLLUP
-from tests.helpers import ROLES
+from tests.helpers import ROLES, logged_in_as
 
 pytestmark = pytest.mark.django_db
-
-
-@contextmanager
-def logged_in_as(role: str):
-    with connection.cursor() as cursor:
-        cursor.execute(f"SET ROLE {connection.ops.quote_name(ROLES[role])}")
-    try:
-        yield
-    finally:
-        with connection.cursor() as cursor:
-            cursor.execute("RESET ROLE")
 
 
 @pytest.fixture
