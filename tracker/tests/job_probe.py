@@ -63,3 +63,15 @@ def hung() -> None:
 def killed() -> None:
     run(Job(task="probe.killed", queue=PROBE_QUEUE, role="worker", lock=9002, interval=60, soft_limit=20,
             hard_limit=30), lambda: os.kill(os.getpid(), signal.SIGKILL) or {})
+
+
+def _sleep_in_the_database() -> dict[str, int]:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_sleep(60)")
+    return {}
+
+
+@app.task(name="probe.killed_in_a_statement", time_limit=2)
+def killed_in_a_statement() -> None:
+    run(Job(task="probe.killed_in_a_statement", queue=PROBE_QUEUE, role="worker", lock=9005, interval=60,
+            soft_limit=20, hard_limit=30), _sleep_in_the_database)

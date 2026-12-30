@@ -12,7 +12,9 @@ from typing import Any
 import pytest
 from django.db import connection
 
+from jobs.runner import LOCK_SPACE
 from jobs.schedule import app as beat_app
+from tests.helpers import raw_connection
 from tests.jobs_support import (
     PLANTED,
     PROBE_QUEUE,
@@ -24,6 +26,7 @@ from tests.jobs_support import (
 )
 
 WAIT_SECONDS = 30
+LOCK_FREE_SECONDS = 15
 # Sets logging up as the service does, then writes a warning and a traceback through every logger
 # that exists once the service's modules are loaded.
 WRITE_THROUGH_EVERY_LOGGER = f"""
@@ -204,6 +207,17 @@ def test_a_killed_job_logs_one_failed_line_and_frees_its_lock(worker, name: str,
                      re.MULTILINE)
     assert re.search(r"\[INFO\] job=probe.done status=ok ", log)
     assert "status=skipped" not in log
+
+
+def test_a_job_killed_in_the_middle_of_a_statement_frees_its_lock_within_seconds(worker) -> None:
+    """Postgres would otherwise finish the statement first, and every run until then would be skipped."""
+    send("probe.killed_in_a_statement")
+    worker.wait_for("job=probe.killed_in_a_statement status=failed")
+    deadline = time.monotonic() + LOCK_FREE_SECONDS
+    with raw_connection() as session:
+        while not session.execute("SELECT pg_try_advisory_lock(%s, 9005)", [LOCK_SPACE]).fetchone()[0]:
+            assert time.monotonic() < deadline, "the killed job's lock is still held"
+            time.sleep(0.2)
 
 
 def test_an_ordinary_failure_logs_one_line(worker) -> None:

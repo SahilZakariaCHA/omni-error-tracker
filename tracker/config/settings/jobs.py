@@ -18,9 +18,12 @@ INSTALLED_APPS = [*INSTALLED_APPS, "jobs"]
 # disappears, its session, and the lock its job holds, are gone after about a minute (30 + 3 x 10
 # seconds) and not Postgres's usual 2 hours.
 SESSION_KEEPALIVES = {"tcp_keepalives_idle": 30, "tcp_keepalives_interval": 10, "tcp_keepalives_count": 3}
+# Keepalives don't help while a statement runs: Postgres finishes it before it looks at the connection.
+# So a job killed in the middle of one would keep its lock until then. Now Postgres looks every 5 seconds.
+LOST_CLIENT_CHECK = {"client_connection_check_interval": "5s"}
 DATABASES = {"default": {**DATABASES["default"], "OPTIONS": {
     **DATABASES["default"]["OPTIONS"], **DATABASE_TCP_OPTIONS,
-    "options": " ".join(f"-c {name}={value}" for name, value in SESSION_KEEPALIVES.items())}}}
+    "options": " ".join(f"-c {name}={value}" for name, value in {**SESSION_KEEPALIVES, **LOST_CLIENT_CHECK}.items())}}}
 
 # Celery's broker_url and broker_use_ssl. The URL keeps no TLS options (config/broker.py).
 JOBS_BROKER_URL, JOBS_BROKER_USE_SSL = check_broker("JOBS_BROKER_URL", env("JOBS_BROKER_URL"))

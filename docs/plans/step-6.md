@@ -104,6 +104,8 @@ Cleanup's soft limit is above its own 30-minute stop, or `incomplete` would neve
 
 **Dead connections.** If a worker's host disappears, Postgres keeps its session, and the job's lock, for about 2 hours by default. Every run in that time would log `skipped`. The jobs' sessions set `tcp_keepalives_idle` to 30 seconds, `_interval` to 10 and `_count` to 3, so Postgres drops them after about a minute. This needs no grant.
 
+**A job killed in the middle of a statement.** Postgres finishes the statement before it notices that the client is gone, so the job's lock would stay held for up to the statement timeout. The jobs' sessions also set `client_connection_check_interval` to 5 seconds, so the lock is free within about that. This needs no grant either.
+
 **Time.** Every job takes `now` as a parameter, which defaults to the database's clock. Tests pass their own, so nothing patches the clock. The database always sets `created_at` itself, and the worker may not. So in a test that runs an alert job more than once, the owner sets `created_at` to the test's `now` after each run.
 
 **Rollup.** Groups `events` by issue for one UTC hour, then inserts with `ON CONFLICT ... DO UPDATE` where the count differs. It uses the `received_at` index. Each hour is its own transaction, **oldest first** from the start hour (D3), because the newest stored hour is where the next run starts. A run that fails keeps the hours it finished, and the next one carries on from there.
