@@ -257,7 +257,8 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 - Tests:
   - every scheduled task exists, takes no arguments, and has the interval and time limits in section 5. Cleanup's soft limit is above 30 minutes, and its hard limit above that;
   - **all five entries, sent through beat's own app to a real Redis with no worker running, land in their expected queues with an expiry, and the `celery` queue stays empty**;
-  - cleanup is the only one in the `cleanup` queue.
+  - cleanup is the only one in the `cleanup` queue;
+  - `CELERY_BROKER_URL`, `CELERY_BROKER_READ_URL` and `CELERY_BROKER_WRITE_URL` stop the workers and beat from starting. Celery reads them before its own settings, so any of them would go around the check on `JOBS_BROKER_URL`.
 - Check that the coverage report lists `jobs`.
 - Commit: `feat: add the Celery app and schedule for background jobs`.
 
