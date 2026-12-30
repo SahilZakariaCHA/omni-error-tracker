@@ -257,6 +257,16 @@ def test_an_issue_first_seen_in_the_half_counted_hour_is_cut_short(issue, lines)
     assert lines() == [("WARNING", WARNING)]
 
 
+def test_an_event_right_after_the_newest_hour_is_cut_short(issue, lines) -> None:
+    """The first moment that no run has counted at all."""
+    stopped = CURRENT - timedelta(days=9)
+    events_at(issue, stopped)
+    rolled_up(stopped + timedelta(minutes=10))
+    events_at(issue, stopped + HOUR)
+    rolled_up()
+    assert lines() == [("WARNING", WARNING)]
+
+
 def test_ten_quiet_days_give_no_warning(issue, lines) -> None:
     stopped = CURRENT - timedelta(days=10)
     events_at(issue, stopped, stopped + SECOND)
