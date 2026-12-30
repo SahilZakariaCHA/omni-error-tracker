@@ -30,12 +30,16 @@ def check_tls_mode(mode: str, *, host: str) -> str:
     raise ImproperlyConfigured("TRACKER_DB_SSLMODE is not a known mode")
 
 
+def check_secret(variable: str, value: str, *, host: str) -> None:
+    if len(value) < MIN_SECRET_LENGTH:
+        raise ImproperlyConfigured(f"{variable} must be at least {MIN_SECRET_LENGTH} characters")
+    if value.startswith(LOCAL_ONLY_PREFIXES) and not is_loopback(host):
+        raise ImproperlyConfigured(f"{variable} is a local-only value but the database isn't on loopback")
+
+
 def check_secrets(secret_key: str, key_hash_secret: str, *, host: str) -> None:
-    for name, value in (("DJANGO_SECRET_KEY", secret_key), ("KEY_HASH_SECRET", key_hash_secret)):
-        if len(value) < MIN_SECRET_LENGTH:
-            raise ImproperlyConfigured(f"{name} must be at least {MIN_SECRET_LENGTH} characters")
-        if value.startswith(LOCAL_ONLY_PREFIXES) and not is_loopback(host):
-            raise ImproperlyConfigured(f"{name} is a local-only value but the database isn't on loopback")
+    check_secret("DJANGO_SECRET_KEY", secret_key, host=host)
+    check_secret("KEY_HASH_SECRET", key_hash_secret, host=host)
     if secret_key == key_hash_secret:
         raise ImproperlyConfigured("KEY_HASH_SECRET must differ from DJANGO_SECRET_KEY")
 

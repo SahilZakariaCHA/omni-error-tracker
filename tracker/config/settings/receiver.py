@@ -5,10 +5,17 @@ project's URLs. Where it runs and whether its endpoint is public are open team q
 here depends on either.
 """
 
-from config.checks import check_bool, check_number, check_redis_url
+from config.checks import check_bool, check_number, check_redis_url, check_secrets
 
 from .base import *
-from .base import DATABASE_TCP_OPTIONS, DATABASES, INSTALLED_APPS, env
+from .base import (
+    DATABASE_TCP_OPTIONS,
+    DATABASES,
+    DB_HOST,
+    INSTALLED_APPS,
+    SECRET_KEY,
+    env,
+)
 
 INSTALLED_APPS = [*INSTALLED_APPS, "receiver"]
 ROOT_URLCONF = "config.urls_receiver"
@@ -18,6 +25,11 @@ APPEND_SLASH = False
 # Nothing here reads Host: no middleware, and no URL is built from it. Host checks belong to the
 # load balancer (step 10). If code ever does read it, an empty list refuses every host.
 ALLOWED_HOSTS: list[str] = []
+
+# Keys are stored as an HMAC made with this secret, kept apart from SECRET_KEY. Only what checks or
+# makes keys holds it, so whatever makes one runs on these settings.
+KEY_HASH_SECRET = env("KEY_HASH_SECRET")
+check_secrets(SECRET_KEY, KEY_HASH_SECRET, host=DB_HOST)
 
 # One persistent connection per worker thread (system design section 3, connection budget).
 DATABASE_CONNECTION_SECONDS = 600

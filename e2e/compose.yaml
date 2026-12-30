@@ -16,12 +16,17 @@ x-tracker: &tracker
 x-tracker-environment: &tracker-environment
   DJANGO_SETTINGS_MODULE: config.settings.base
   DJANGO_SECRET_KEY: ${E2E_DJANGO_SECRET_KEY:?}
-  KEY_HASH_SECRET: ${E2E_KEY_HASH_SECRET:?}
   TRACKER_DB_HOST: postgres
   TRACKER_DB_USER: tracker_owner
   TRACKER_DB_PASSWORD: ${E2E_OWNER_PASSWORD:?}
   TRACKER_DB_SSLMODE: verify-full
   PGSSLROOTCERT: /run/tls/ca.crt
+
+# Only for what checks keys or makes them.
+x-receiver-settings: &receiver-settings
+  DJANGO_SETTINGS_MODULE: config.settings.receiver
+  KEY_HASH_SECRET: ${E2E_KEY_HASH_SECRET:?}
+  RECEIVER_REDIS_URL: rediss://:${E2E_REDIS_PASSWORD:?}@redis:6379/0?ssl_ca_certs=/run/tls/ca.crt
 
 # A stand-in for an Omni app: one image, run as a web server and as a Celery worker.
 x-sample: &sample
@@ -108,11 +113,9 @@ services:
       context: ..
       dockerfile: docker/receiver/Dockerfile
     environment:
-      <<: *tracker-environment
-      DJANGO_SETTINGS_MODULE: config.settings.receiver
+      <<: [*receiver-settings, *tracker-environment]
       TRACKER_DB_USER: tracker_receiver
       TRACKER_DB_PASSWORD: ${E2E_RECEIVER_PASSWORD:?}
-      RECEIVER_REDIS_URL: rediss://:${E2E_REDIS_PASSWORD:?}@redis:6379/0?ssl_ca_certs=/run/tls/ca.crt
     ports: ["127.0.0.1::8000"]
     # "ingest" is the network apps send from. Postgres and Redis aren't on it.
     networks: [tracker, ingest]
@@ -186,7 +189,8 @@ services:
     # The person running the tests, so the file it writes is theirs alone.
     user: ${E2E_USER:?}
     environment:
-      <<: *tracker-environment
+      # The receiver's settings, for the key secret. It never connects to Redis.
+      <<: [*receiver-settings, *tracker-environment]
       PYTHONPATH: /srv/tracker
     command: ["python", "/e2e/make_keys.py", "/run/keys/keys.json", "sample-app", "old-catcher"]
     volumes:

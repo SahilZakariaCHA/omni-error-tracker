@@ -8,7 +8,7 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
-from config.checks import check_role_name, check_secrets, check_tls_mode
+from config.checks import check_role_name, check_secret, check_tls_mode
 
 TRACKER_DIR = Path(__file__).resolve().parents[2]
 REPO_DIR = TRACKER_DIR.parent
@@ -22,8 +22,6 @@ def env(name: str, default: str | None = None) -> str:
 
 
 SECRET_KEY = env("DJANGO_SECRET_KEY")
-# Keys are stored as an HMAC made with this secret, kept apart from SECRET_KEY.
-KEY_HASH_SECRET = env("KEY_HASH_SECRET")
 
 DEBUG = False
 ALLOWED_HOSTS: list[str] = []
@@ -31,7 +29,7 @@ INSTALLED_APPS = ["errors", "alerts", "audit", "access"]
 
 DB_HOST = env("TRACKER_DB_HOST", "127.0.0.1")
 # Local-only secrets and unverified TLS are refused unless the database is on loopback.
-check_secrets(SECRET_KEY, KEY_HASH_SECRET, host=DB_HOST)
+check_secret("DJANGO_SECRET_KEY", SECRET_KEY, host=DB_HOST)
 
 DATABASES = {
     "default": {

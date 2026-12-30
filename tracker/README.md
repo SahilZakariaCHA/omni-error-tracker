@@ -40,7 +40,6 @@ Read from the environment by `config/settings/base.py`. A missing or unsafe valu
 | Variable | Meaning |
 |---|---|
 | `DJANGO_SECRET_KEY` | Django's secret. At least 32 characters |
-| `KEY_HASH_SECRET` | Secret for the HMAC that stores app keys. At least 32 characters, and different from `DJANGO_SECRET_KEY` |
 | `TRACKER_DB_NAME`, `_USER`, `_PASSWORD`, `_HOST`, `_PORT` | Connection (defaults: `tracker`, host `127.0.0.1`, port `5432`). `_USER` is the migration role locally; each service gets its own role in step 10 |
 | `TRACKER_DB_SSLMODE` | TLS to Postgres. Default `verify-full`; `verify-ca` is also allowed. Weaker modes are allowed only when the host is loopback |
 | `TRACKER_ROLE_<ROLE>` | Name of each database role, if not `tracker_<role>`. Must be a plain lowercase name |
@@ -53,6 +52,7 @@ The receiver's entry point (`config/settings/receiver.py`) adds these:
 
 | Variable | Meaning |
 |---|---|
+| `KEY_HASH_SECRET` | Secret for the HMAC that stores app keys. At least 32 characters, and different from `DJANGO_SECRET_KEY`. Whatever makes a key (`errors.keys.create_key`) runs on these settings too. No other service gets it |
 | `RECEIVER_REDIS_URL` | The rate-limit store. Required. `rediss://` unless Redis is on loopback, and then `ssl_ca_certs` (the CA file) is the only TLS option it may set |
 | `RECEIVER_RATE_PER_SECOND`, `RECEIVER_RATE_BURST` | Per-key token bucket (proposal: 20 and 200) |
 | `RECEIVER_RATE_LIMIT_FAIL_OPEN` | `true` lets reports through while Redis is down; `false` answers 429 (proposal: true) |
