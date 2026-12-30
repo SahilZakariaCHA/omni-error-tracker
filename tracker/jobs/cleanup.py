@@ -19,7 +19,7 @@ from jobs.schedule import CLEANUP, MINUTE
 
 STATEMENT_TIMEOUT_MS = 30_000  # for one batch
 DRY_RUN_TIMEOUT_MS = 300_000  # it counts a whole table at once
-LOCK_TIMEOUT_MS = 5000
+LOCK_TIMEOUT_MS = 1000  # below the receiver's 3 seconds: a waiting batch holds the issues it has already locked
 PAUSE_SECONDS = 0.1  # after each batch, so the receiver's writes get their turn
 STOP_AFTER_SECONDS = 30 * MINUTE  # below the job's soft limit, or `incomplete` would never be logged
 

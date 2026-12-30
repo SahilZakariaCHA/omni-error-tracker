@@ -392,6 +392,21 @@ def test_a_report_that_loses_the_race_is_stored_by_its_retry(monkeypatch) -> Non
     assert_stored_as_a_new_issue(old)
 
 
+@committing
+def test_a_report_for_a_batch_that_waits_is_stored_within_the_receivers_own_limit() -> None:
+    """Cleanup waits for the second issue while it holds the first. A report for the first must not wait past 3 seconds."""
+    report = report_of("good/request.json")
+    key, _ = expired_issue_of(report)
+    second = issue_last_seen(App.objects.get(), long_ago())
+    with ThreadPoolExecutor(1) as pool, session_as("receiver") as other:
+        other.execute(store.LOCK_ISSUE, [second.app_id, second.environment, second.fingerprint])
+        cleaning = in_its_own_session(pool, scheduled_run)
+        wait_until_blocked_by(other.info.backend_pid)
+        assert write(key, report)
+        cleaning.result(timeout=20)
+    assert Event.objects.count() == 1
+
+
 # The dry run.
 
 def one_of_each(app: App, now: datetime) -> None:

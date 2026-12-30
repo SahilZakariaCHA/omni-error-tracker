@@ -128,7 +128,7 @@ Both kinds are stored by **one SQL statement**, so both are judged by the same s
 - **Both hours need a past day.** An issue is skipped until **every clock hour in the last 60 minutes has at least one full past day to compare**: until the earlier of the two hours began, yesterday, at or after the start point. That is 25 to 26 hours after it. With only one of the two, a busy hour would be judged by its quiet neighbour alone: an issue that began at 09:01, busy from 09:00 and quiet from 10:00 every day, would alert at 10:05 the next day. **Accepted:** a real spike in that time alerts only once both hours can be compared.
 - **Fresh counts.** The spike task runs the rollup first, so hours missed during an outage aren't mistaken for quiet ones. The two jobs start together every 10 minutes, so it **waits up to 60 seconds** for the rollup's lock, and then runs the rollup itself. The wait has its own limit, because the 30-second statement timeout would end it early. If it can't get the lock, it raises no alerts and logs `counts_not_ready`. If the rollup fails, it raises no alerts and logs `failed`. While it waits, it holds one of the `jobs` worker's two processes, so the other jobs may start up to a minute late.
 
-**Cleanup.** In this order, each batch in its own transaction with a lock timeout and a short pause:
+**Cleanup.** In this order, each batch in its own transaction with a 1-second lock timeout and a short pause. While a batch waits it holds the issues it has already locked, so its wait must be shorter than the receiver's 3 seconds:
 
 1. events with `received_at` before the cutoff;
 2. issues with `last_seen` before the cutoff and no events;
