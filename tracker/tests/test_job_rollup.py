@@ -246,6 +246,17 @@ def test_ten_quiet_days_give_no_warning(issue, lines) -> None:
     assert lines() == []
 
 
+@pytest.mark.parametrize(("missed", "expected"), [(LIMIT, []), (LIMIT - SECOND, [("WARNING", WARNING)])])
+def test_after_a_gap_only_events_before_the_limit_are_cut_short(issue, lines, missed: datetime, expected) -> None:
+    stopped = CURRENT - timedelta(days=9)
+    events_at(issue, stopped)
+    rolled_up(stopped + timedelta(minutes=10))
+    events_at(issue, missed)
+    rolled_up()
+    assert counts(issue) == {stopped: 1, **({} if expected else {LIMIT: 1})}
+    assert lines() == expected
+
+
 def test_an_empty_system_gives_no_warning(lines) -> None:
     rolled_up()
     assert lines() == []
