@@ -58,7 +58,7 @@ def tls_options(url: str) -> set[str]:
     return {name for name in names if name.strip().lower().startswith("ssl")}
 
 
-def check_redis_url(url: str) -> str:
+def check_redis_url(url: str, *, variable: str = "RECEIVER_REDIS_URL") -> str:
     """redis:// or rediss://. Off loopback, only rediss:// with its checks left on.
 
     Never shows the URL (it may hold a password).
@@ -70,11 +70,11 @@ def check_redis_url(url: str) -> str:
         host = None
         parts = None
     if parts is None or parts.scheme not in REDIS_SCHEMES or not host:
-        raise ImproperlyConfigured("RECEIVER_REDIS_URL must be a redis:// or rediss:// URL with a host")
+        raise ImproperlyConfigured(f"{variable} must be a redis:// or rediss:// URL with a host")
     if parts.scheme == "redis" and not is_loopback(host):
-        raise ImproperlyConfigured("RECEIVER_REDIS_URL must use rediss:// when Redis isn't on loopback")
+        raise ImproperlyConfigured(f"{variable} must use rediss:// when Redis isn't on loopback")
     if not is_loopback(host) and tls_options(url) - {REDIS_CA_OPTION}:
-        raise ImproperlyConfigured(f"RECEIVER_REDIS_URL may set no TLS option but {REDIS_CA_OPTION} "
+        raise ImproperlyConfigured(f"{variable} may set no TLS option but {REDIS_CA_OPTION} "
                                    "when Redis isn't on loopback")
     return url
 
@@ -96,3 +96,9 @@ def check_bool(variable: str, text: str) -> bool:
     if lowered not in ("true", "false"):
         raise ImproperlyConfigured(f"{variable} must be true or false")
     return lowered == "true"
+
+
+def check_choice(variable: str, text: str, choices: tuple[str, ...]) -> str:
+    if text not in choices:
+        raise ImproperlyConfigured(f"{variable} must be {' or '.join(choices)}")
+    return text

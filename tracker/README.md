@@ -59,6 +59,15 @@ The receiver's entry point (`config/settings/receiver.py`) adds these:
 | `RECEIVER_KEY_CACHE_SECONDS` | How long a found key is cached per process, 0 to 60, and so how long a revoked key may keep working (proposal: 30) |
 | `RECEIVER_STATEMENT_TIMEOUT_MS` | Per receiver transaction, 100 to 9,000 (proposal: 3,000) |
 
+The background jobs' two workers (`config/settings/jobs.py`) don't use the receiver's settings. They add these:
+
+| Variable | Meaning |
+|---|---|
+| `JOBS_BROKER_URL` | Celery's Redis. Required. `rediss://` unless Redis is on loopback. The certificate and host name are always checked with `rediss://`; `?ssl_ca_certs=<file>` names the CA and is the only option allowed |
+| `EVENT_RETENTION_DAYS` | How long events are kept, 30 to 730 (proposal: 90) |
+| `HOURLY_COUNT_RETENTION_DAYS`, `ALERT_LOG_RETENTION_DAYS` | How long hourly counts and the alert log are kept, 30 to 3,650 (proposal: 395, or 13 months) |
+| `AUDIT_EXPORT_LOCK_MODE` | S3 Object Lock for audit exports: `COMPLIANCE` or `GOVERNANCE`. Unset, files aren't locked |
+
 Secrets starting `test-only` or `local-only` are refused unless the database is on loopback, so the fake values can't reach a deployment.
 
 ## Tables
