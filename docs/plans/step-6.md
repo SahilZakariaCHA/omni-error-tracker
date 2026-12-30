@@ -572,6 +572,7 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 (cd tracker && ../.venv/bin/pytest)            # includes the live jobs; coverage >= 80%
 (cd tracker && ../.venv/bin/python manage.py makemigrations --check --dry-run)
 (cd e2e && ../.venv/bin/pytest)
+(cd tracker && ../.venv/bin/ruff check . ../e2e)
 ```
 
 By hand: start the receiver, both workers and beat. Post a report, and see its hourly count and `pending` alert. Run the cleanup dry run.
