@@ -213,6 +213,10 @@ For step 10: set `max_connections` to 200, deploy one service at a time, and ala
 
 **Celery settings.** JSON only, no result backend, late acknowledgement off (the next scheduled run repeats the work), soft and hard time limits per job. Both workers and beat start with `celery --quiet -A ...`, or they print a banner straight to stdout. The option goes before the subcommand. The hard limit also ends a job stuck on a hung Postgres server, which the statement timeout can't do.
 
+**The broker's certificate.** Celery's Redis code doesn't verify it unless told to: for a plain `rediss://` URL it logs a warning and turns the check off. So for every `rediss://` broker the settings set `broker_use_ssl` with `ssl_cert_reqs` required and host names checked, for the workers and beat alike. `ssl_` options in the URL itself are refused, except `ssl_ca_certs`, which names the CA file.
+
+**Beat's schedule file.** Beat writes one, by default in its working folder. In the image that folder belongs to root, and in the end-to-end stack the whole image is read-only. Beat therefore runs with `--schedule` pointing into `/tmp`.
+
 **Killed jobs.** A job that passes its hard limit, or is killed for using too much memory, never reaches its own log line, and its message is already acknowledged. Celery's `task_failure` signal still fires in the worker's parent process. A handler there writes the job's usual `failed` line for `TimeLimitExceeded` and `WorkerLostError`, with no duration, and ignores every other error, which the job has logged itself. If the parent dies too, there is no line, and step 10's alarm for a job with no successful line covers it.
 
 **Celery's other loggers** (worker, pool, beat, connection) go through a filter like the one in `tracker/gunicorn.conf.py`: level and error class stay, the text is withheld. If they were silenced there would be no trace of a fault. If they had no handler, Python would print their tracebacks itself.
@@ -234,11 +238,13 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 - Tests:
   - each new setting refuses bad values, naming the variable and never the value;
   - **29 days is refused and 30 accepted, for each of the three retention settings**;
+  - a `rediss://` broker URL always gives a verified connection, and one that asks for less is refused (section 5);
   - the three keepalive settings, read back from a job's session over TCP, are the ones in section 5.
 - Commit: `feat: add settings for the background jobs`.
+- **A separate `fix:` commit, first.** Found in the recheck: `check_redis_url` accepts a `rediss://` URL off loopback that turns the certificate check off (`?ssl_cert_reqs=none`) or the host name check (`?ssl_check_hostname=false`). `RECEIVER_REDIS_URL` has this gap today. The default is safe, because redis-py verifies both unless told not to. You decided on 2026-12-30 to fix it here and not in phase 1a.
 
 **Phase 1c: the key secret leaves the shared settings**
-- `KEY_HASH_SECRET` and its check move from `config/settings/base.py` to `receiver.py`. `base.py` still checks `DJANGO_SECRET_KEY`. Whatever makes a key must then use the receiver's settings, such as step 5's one-off key container. Step 8's screens read the secret too.
+- `KEY_HASH_SECRET` and its check move from `config/settings/base.py` to `receiver.py`. `base.py` still checks `DJANGO_SECRET_KEY`. Whatever makes a key must then use the receiver's settings, such as step 5's one-off key container. That container then needs `RECEIVER_REDIS_URL` as well, which those settings require; nothing connects to it. Step 8's screens read the secret too.
 - **If this needs more than a small change, I stop and ask.** Small means those two settings files, `config/checks.py` and the settings of the key container.
 - Tests:
   - the jobs' settings and `migrate` load with `KEY_HASH_SECRET` unset, and the receiver refuses to start without it;
@@ -469,7 +475,10 @@ The tests in 8g to 8i need a real restore. The scratch database is copied (`CREA
 
 **Phase 9b1: in the end-to-end stack**
 - Add `jobs`, `cleanup` and `beat` to `e2e/compose.yaml`, on the tracker's network only. The broker is the tracker's Redis with a different database number, so step 5's "nothing but buckets" check stays as it is, for the rate-limit database only.
-- The sample app uses `development` keys, and the default rules cover production only. So the end-to-end harness adds one more rule: new issues, `development`, all apps. It inserts it as the screens role after migrating. **It exists only in this stack, never in the default rules or a migration.** Step 7 reuses it.
+- `e2e/postgres/02-e2e-roles.sql` takes the worker's and cleanup's passwords away. Each gets one made for the run, listed in `SECRET_NAMES` in `e2e/stack.py` so that the scan looks for it too.
+- **The scan stops with an error if the tracker's Redis uses any database but 0**, and it runs at the end of every end-to-end run. So reading the broker's database comes in this phase, not in 9b2. The "nothing but buckets" check then looks at database 0 only.
+- Three lists name the containers by hand and need the new ones: `LONG_RUNNING` in `test_clean_scan.py` and in `test_planted.py`, and the values planted in each log. A container with an empty log also stops the scan, so each new one must log at least one line when it starts.
+- The sample app uses `development` keys, and the default rules cover production only. So the end-to-end harness adds one more rule: new issues, `development`, all apps. It inserts it as the screens role after migrating, over the admin's connection, because this stack's migration role can't become screens. **It exists only in this stack, never in the default rules or a migration.** Step 7 reuses it.
 - Tests:
   - **the built image imports `kombu.transport.redis`**, which the local suites can't prove (D11);
   - before the harness adds its rule, the database holds exactly the three default rules, all for production;
@@ -478,8 +487,8 @@ The tests in 8g to 8i need a real restore. The scratch database is copied (`CREA
 - Commit: `test: run the jobs in the end-to-end stack`.
 
 **Phase 9b2: the scan covers the jobs**
-- `e2e/scan.py` learns to read Redis lists, sets and sorted sets, and reads both of the tracker's Redis databases.
-- Workers take messages at once and Redis deletes empty lists, so the broker is normally empty. The test stops both workers and sends every schedule entry first.
+- `e2e/places.py` already reads Redis lists, sets and sorted sets, and from 9b1 both of the tracker's Redis databases. It reads the files in `/tmp` and `/dev/shm` of the receiver and sample containers only, so the three new containers are added (`FILE_SERVICES`). Beat's schedule file is there.
+- Workers take messages at once and Redis deletes empty lists, so the queues are normally empty. Only Celery's own sets of queue names stay. The test stops both workers and sends every schedule entry first.
 - Tests:
   - **each of the two queues holds at least one message when it is scanned**, and the scan finds nothing there or in the three new containers' logs;
   - **a value planted in a queued message is found**, and so is one in a set and one in a sorted set, each with its own value. They are then deleted and no longer found;
@@ -488,7 +497,7 @@ The tests in 8g to 8i need a real restore. The scratch database is copied (`CREA
 
 **Phase 9c: docs**
 - A jobs section in `tracker/README.md` (running them, settings, late rows, orphans, the chain check, the two commands after a restore), the section 7 changes, and notes from the build here.
-- `e2e/README.md` is corrected. Step 5 wrote that nothing fills `alert_rules`, `alert_log`, `issue_hourly_counts`, `audit_log` or `audit_exports`. The first three now have rows, so the scan is evidence about them. The two audit tables are still empty. It also says that the scan now reads the job queues.
+- `e2e/README.md` is corrected. Step 5 wrote that nothing fills `alert_rules`, `alert_log`, `issue_hourly_counts`, `audit_log` or `audit_exports`. The first three now have rows, so the scan is evidence about them. The two audit tables are still empty. It also says that the scan now reads the job queues, and no longer says that background jobs don't exist.
 - Commit: `docs: document the step 6 jobs`.
 
 If a phase needs a new grant, I stop and ask. I don't expect one: every statement above fits the existing map.
@@ -530,18 +539,22 @@ Listed here only. They are made in phase 9c, once you approve.
 
 ## 9. Assumes from step 5
 
-Step 5 is only partly built: its plan and phase 1 (the scan) are committed. These were checked against its reviewed plan (`8573344`). Recheck them before building.
+Rechecked on 2026-12-30 against the code of the finished step 5 (`2b1498d`). No decision in section 3 changes. "Corrected" marks what the plan had wrong; the phases above are updated to match.
 
-- `docker/receiver/Dockerfile` exists and holds all of `tracker/`, so the workers can use the same image with another command.
-- `e2e/compose.yaml` runs Redis over TLS. Celery needs its own TLS settings for that (`broker_use_ssl` with the CA file), which the receiver's client didn't.
-- The e2e scan lists containers and tables by itself, so new ones are covered. In Redis it reads only strings and hashes, so phase 9b2 adds the rest.
-- Its "nothing but buckets" check reads the rate-limit database only.
-- After every test it checks the receiver's log and `sample-app`'s counters. The tests in 9b1 and 9b2 run under that check too.
+- `docker/receiver/Dockerfile` exists, so the workers can use the same image with another command. **Corrected:** it doesn't hold all of `tracker/`. `.dockerignore` lets in only the source folders, and leaves out `tracker/tests`, `tracker/conftest.py` and every `.sql`, `.env`, `.key`, `.pem` and `.dump` file. `tracker/jobs/` gets in without a change, but SQL kept in a `.sql` file wouldn't.
+- The image's gunicorn options (`--bind`, `--no-control-socket`) are part of its default command, which the workers and beat replace whole. They change nothing in `gunicorn.conf.py`, so F9's 8 connections a task still holds.
+- `e2e/compose.yaml` runs Redis over TLS. Celery needs its own TLS settings for that (`broker_use_ssl` with the CA file), which the receiver's client didn't. **Corrected:** without them Celery connects anyway, unverified (section 5).
+- The e2e scan finds containers and tables by itself. **Corrected:** three hand-written lists must name each new container too (phase 9b1). The new tables' names are already listed.
+- **Corrected:** the scan already reads every Redis type the broker uses, in `e2e/places.py`. What it lacks is any database but 0, which it refuses.
+- **Corrected:** the "nothing but buckets" check covers everything the scan reads from Redis, so it must be limited to the rate-limit database once the scan reads two (phase 9b1).
+- After every test it checks the receiver's log, `sample-app`'s counters and, since phase 5a, both sample apps' logs. The tests in 9b1 and 9b2 run under that check too. It doesn't read the logs of the jobs' containers.
+- Before the stack is removed, that check runs once more after the receiver's log has gone quiet, and then the whole fake-PHI scan does. So everything the jobs log, store or queue in 9b1 is scanned then.
 - Its Postgres runs with `log_min_error_statement = panic` and `log_error_verbosity = terse`, so a job's failed statement doesn't reach Postgres's log.
-- Its one-off key container calls `create_key`, so it needs the receiver's settings after phase 1c.
-- The 100 ms Redis timeout held up under TLS (step 5 checks it in phase 2a, and after every test from phase 2b). If it changed, use the new value here.
-- No catcher or receiver bug found in step 5 changed `receiver/store.py`, which phase 1a moves code out of.
-- Step 5 left contract behaviour unchanged, apart from the README sentence in C4.
+- Its one-off key container runs `create_key` under `config.settings.base`, so it needs the receiver's settings after phase 1c, and with them `RECEIVER_REDIS_URL`.
+- `e2e/README.md` lists five tables nothing writes to: `audit_log`, `audit_exports`, `alert_log`, `alert_rules` and `issue_hourly_counts`. That matches phase 9c.
+- The 100 ms Redis timeout held up under TLS, unchanged.
+- Step 5 changed no code in `tracker/`, so `receiver/store.py`, which phase 1a moves code out of, is as step 4 left it.
+- Step 5 left contract behaviour unchanged, apart from the README sentence in C4. The catcher now logs reports lost at shutdown, which nothing here depends on.
 
 ## 10. Verification
 
