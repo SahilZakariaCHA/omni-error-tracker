@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from billiard.util import get_logger as billiard_logger
-from celery.signals import setup_logging
+from celery.signals import setup_logging, task_revoked
 from celery.utils.log import LoggingProxy
 
 LOGGER = logging.getLogger("jobs")
@@ -66,3 +66,10 @@ def log_run(level: int, job: str, status: str, seconds: float, counts: Mapping[s
 def log_failure(job: str, seconds: float, description: str) -> None:
     """The line of a run that failed. The description comes from config.database.describe."""
     LOGGER.error(FAILURE, job, seconds, description)
+
+
+@task_revoked.connect
+def log_expired(sender: Any, expired: bool = False, **_: Any) -> None:
+    """The line of a run that never started: no worker took its message before the next one was due."""
+    if expired:
+        log_run(logging.WARNING, sender.name, "expired", 0)

@@ -5,7 +5,9 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from django.db import connection
@@ -112,8 +114,8 @@ def worker(db, tmp_path):
     client.flushdb()
 
 
-def send(name: str) -> None:
-    beat_app.send_task(name, queue=PROBE_QUEUE)
+def send(name: str, **options: Any) -> None:
+    beat_app.send_task(name, queue=PROBE_QUEUE, **options)
 
 
 def test_a_failed_job_logs_its_error_class_and_sqlstate_only(worker) -> None:
@@ -130,3 +132,12 @@ def test_a_failed_job_logs_its_error_class_and_sqlstate_only(worker) -> None:
     others = [line for line in log.splitlines()
               if " job=probe." not in line and "details withheld" not in line]
     assert others == []
+
+
+def test_a_message_that_expired_in_the_queue_is_logged(worker) -> None:
+    """Celery drops it with an INFO line at most, so a job that never gets its turn would leave no trace."""
+    send("probe.database_error", expires=datetime(2026, 1, 1, tzinfo=UTC))
+    send("probe.done")
+    log = worker.wait_for("job=probe.done")
+    assert re.search(r"\[WARNING\] job=probe.database_error status=expired seconds=0.0$", log, re.MULTILINE)
+    assert "status=failed" not in log
