@@ -3,6 +3,7 @@
 import inspect
 import ssl
 import traceback
+from urllib.parse import quote
 
 import pytest
 import redis
@@ -81,8 +82,10 @@ def test_a_password_that_needs_encoding_is_refused_without_showing_it(password: 
 
 
 def test_an_encoded_password_is_accepted() -> None:
-    client = redis.Redis.from_url(check_redis_url("rediss://user:a%2Fb%23c%3Fd%40e@cache.internal.example.com/0"))
-    assert client.connection_pool.connection_kwargs["password"] == "a/b#c?d@e"
+    password = "a/b#c?d@e"
+    url = f"rediss://user:{quote(password, safe='')}@cache.internal.example.com/0"
+    client = redis.Redis.from_url(check_redis_url(url))
+    assert client.connection_pool.connection_kwargs["password"] == password
 
 
 def test_tls_checks_may_be_turned_off_on_loopback() -> None:
