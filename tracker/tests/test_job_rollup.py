@@ -126,15 +126,16 @@ def test_a_late_event_in_the_previous_hour_is_picked_up(issue) -> None:
 
 
 def test_older_counts_stay_after_their_events_are_deleted(issue) -> None:
-    """The next run starts at the newest hour stored, so the one before it stays. One of its events is
-    left, so a rollup that counted it again would store 1."""
-    events_at(issue, OLDER, OLDER + SECOND, PREVIOUS)
+    """The next run starts one hour before the newest stored, so the hour before that stays. One of its
+    events is left, so a rollup that counted it again would store 1."""
+    oldest = OLDER - HOUR
+    events_at(issue, oldest, oldest + SECOND, OLDER, PREVIOUS)
     rolled_up(PREVIOUS + timedelta(minutes=30))
-    assert counts(issue) == {OLDER: 2, PREVIOUS: 1}
-    Event.objects.filter(received_at=OLDER).delete()
+    assert counts(issue) == {oldest: 2, OLDER: 1, PREVIOUS: 1}
+    Event.objects.filter(received_at=oldest).delete()
     events_at(issue, CURRENT)
-    rolled_up()
-    assert counts(issue) == {OLDER: 2, PREVIOUS: 1, CURRENT: 1}
+    assert rolled_up() == {"hours": 3, "rows": 1}
+    assert counts(issue) == {oldest: 2, OLDER: 1, PREVIOUS: 1, CURRENT: 1}
 
 
 def test_no_events_is_no_rows() -> None:
@@ -156,8 +157,27 @@ def test_every_missed_hour_is_filled_and_the_half_counted_one_too(issue, lines) 
     rolled_up(stopped + timedelta(minutes=10))
     assert counts(issue) == {stopped: 1}
     events_at(issue, stopped + timedelta(minutes=40), *(CURRENT - n * HOUR for n in (4, 3, 2, 1, 0)), NOW)
-    assert rolled_up() == {"hours": 6, "rows": 6}
+    assert rolled_up() == {"hours": 7, "rows": 6}
     assert counts(issue) == {stopped: 2, **{CURRENT - n * HOUR: 1 for n in (4, 3, 2, 1)}, CURRENT: 2}
+    assert lines() == []
+
+
+def test_a_report_that_commits_after_its_hours_last_count_is_counted_after_an_outage(issue, lines) -> None:
+    """Its hour is the one before the newest stored. The worker stops seconds into the next hour, and is
+    down for the rest of it, so no run counts that hour again as the previous one."""
+    stopped = CURRENT - 3 * HOUR
+    steady = an_issue(issue.app, fingerprint="v1:" + "cd" * 32)
+    events_at(issue, stopped - HOUR)
+    events_at(steady, stopped - HOUR, stopped)
+    rolled_up(stopped + SECOND)
+    assert counts(issue) == {stopped - HOUR: 1}
+    before = row_versions()
+    events_at(issue, stopped - SECOND)
+    assert rolled_up() == {"hours": 5, "rows": 1}
+    assert counts(issue) == {stopped - HOUR: 2}
+    # The unchanged rows, one of them in the same hour, were not written again.
+    assert [row for row in row_versions() if row[0] == steady.id] == [row for row in before if row[0] == steady.id]
+    assert rolled_up() == {"hours": 5, "rows": 0}
     assert lines() == []
 
 
@@ -186,7 +206,7 @@ def test_a_failed_run_keeps_its_hours_and_the_next_carries_on(issue, monkeypatch
     assert counted == hours[:2]
     assert counts(issue) == dict.fromkeys(hours[:2], 1)
     monkeypatch.setattr(rollup, "_count", count)
-    assert rolled_up() == {"hours": 4, "rows": 3}  # from the newest hour stored, not from the oldest event
+    assert rolled_up() == {"hours": 5, "rows": 3}  # from the hour before the newest stored
     assert counts(issue) == dict.fromkeys(hours, 1)
 
 
@@ -255,6 +275,28 @@ def test_after_a_gap_only_events_before_the_limit_are_cut_short(issue, lines, mi
     rolled_up()
     assert counts(issue) == {stopped: 1, **({} if expected else {LIMIT: 1})}
     assert lines() == expected
+
+
+@pytest.mark.parametrize("newest", [LIMIT - HOUR, LIMIT])
+def test_an_uncounted_event_before_the_newest_hour_and_the_limit_is_cut_short(issue, lines, newest: datetime) -> None:
+    """The start is an hour before the newest stored one, so the limit can cut off that hour alone."""
+    events_at(issue, newest - HOUR, newest)
+    rolled_up(newest + SECOND)
+    rolled_up()
+    assert lines() == []  # both hours were counted, so nothing is lost
+    events_at(issue, newest - SECOND)
+    assert rolled_up()["hours"] == 8 * 24 + 1
+    assert counts(issue) == {newest - HOUR: 1, newest: 1}
+    assert lines() == [("WARNING", WARNING)]
+
+
+def test_a_late_event_in_a_newest_hour_at_the_limit_is_counted_without_a_warning(issue, lines) -> None:
+    events_at(issue, LIMIT)
+    rolled_up(LIMIT + SECOND)
+    events_at(issue, LIMIT + SECOND)
+    assert rolled_up()["rows"] == 1
+    assert counts(issue) == {LIMIT: 2}
+    assert lines() == []
 
 
 def test_an_empty_system_gives_no_warning(lines) -> None:

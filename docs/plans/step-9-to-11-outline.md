@@ -52,7 +52,7 @@ Every item, with its source. Only step 8 hands anything to step 11.
 | H20 | Two worker services (`jobs`, `cleanup`), each with its own database login. Neither gets `KEY_HASH_SECRET`: only the receiver and the screens do | Step 6, D2 and phase 1c |
 | H21 | Beat: exactly 1 task, stopped before its replacement starts, with the broker address and no database password | Step 6, D2 |
 | H22 | `max_connections` of 200, one service deployed at a time, an alarm at 80%. If it can't be raised: at most 3 receiver tasks, or PgBouncer after checking it against the jobs' locks | Step 6, section 5 |
-| H23 | Alarms on job lines: `failed`, `disabled`, `incomplete`, `cut_short` (a catch-up that left events uncounted), late audit rows, and **no successful line for a set number of the job's intervals**. That last one also covers a job that is always `skipped`, and no line at all | Step 6, D3, D7, D9 and risks |
+| H23 | Alarms on job lines: `failed`, `disabled`, `incomplete`, `cut_short` (a catch-up that left events uncounted; the alarm checks whether the line appears, not how many there are, because it can repeat every 5 minutes), late audit rows, and **no successful line for a set number of the job's intervals**. That last one also covers a job that is always `skipped`, and no line at all | Step 6, D3, D7, D9 and risks |
 | H24 | The first cleanup in each environment starts with `--dry-run`. In production it is repeated before the first real deletion, about 90 days in | Step 6, D12 |
 | H25 | Backups, because cleanup can't be undone | Step 6, risks |
 | H26 | Mail settings go to `jobs` only, and only `jobs` may reach the mail server | Step 7, section 8 |

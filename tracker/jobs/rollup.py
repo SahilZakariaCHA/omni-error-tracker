@@ -26,22 +26,25 @@ WHERE issue_hourly_counts.count <> EXCLUDED.count
 NEWEST_COUNT = "SELECT EXTRACT(EPOCH FROM max(hour))::bigint FROM issue_hourly_counts"
 OLDEST_EVENT = "SELECT floor(EXTRACT(EPOCH FROM min(received_at)))::bigint FROM events"
 
-# Whether the hours from the newest stored one up to the limit hold any event that was never counted.
-# The newest one may be half counted, so there each issue's events are compared with its count.
+# Whether the hours from the start up to the limit hold any event that was never counted. The start's hour
+# and the next, the newest stored one, may lack late events, so there each issue's events are compared with
+# its count. Nothing after them was ever counted.
 UNCOUNTED = """
-SELECT EXISTS (SELECT 1 FROM events WHERE received_at >= %(newest)s + interval '1 hour' AND received_at < %(limit)s)
-    OR EXISTS (SELECT 1 FROM events e
-               WHERE e.received_at >= %(newest)s AND e.received_at < %(newest)s + interval '1 hour'
-               GROUP BY e.issue_id
-               HAVING count(*) > COALESCE((SELECT c.count FROM issue_hourly_counts c
-                                           WHERE c.issue_id = e.issue_id AND c.hour = %(newest)s), 0))
+SELECT EXISTS (SELECT 1 FROM events WHERE received_at >= %(start)s + interval '2 hours' AND received_at < %(limit)s)
+    OR EXISTS (SELECT 1
+               FROM (SELECT issue_id, date_trunc('hour', received_at, 'UTC') AS hour, count(*) AS stored FROM events
+                     WHERE received_at >= %(start)s
+                       AND received_at < LEAST(%(start)s + interval '2 hours', %(limit)s)
+                     GROUP BY 1, 2) e
+               LEFT JOIN issue_hourly_counts c ON c.issue_id = e.issue_id AND c.hour = e.hour
+               WHERE e.stored > COALESCE(c.count, 0))
 """
 
 
 def roll_up(now: datetime | None = None) -> Mapping[str, int]:
-    """Counts again from the newest hour stored, or the previous hour if that is earlier, to the current one.
+    """Counts again from one hour before the newest stored, or the previous hour if earlier, to the current one.
 
-    So late events are picked up, and so are the hours missed in an outage. `now` is the database's clock.
+    So late events are picked up, even just before an outage, and so are the hours missed in one. `now` is the database's clock.
     Each hour is its own transaction, oldest first, so a run that fails keeps the hours it finished, and
     the next one carries on from there.
     """
@@ -56,15 +59,15 @@ def _start(current: datetime) -> datetime:
     limit = current - CATCH_UP
     newest = _seconds(NEWEST_COUNT)
     # With nothing stored, start at the oldest event. With no events either, there is nothing to catch up.
-    first = newest or _seconds(OLDEST_EVENT) or current
-    if first < limit and (newest is None or _uncounted(newest, limit)):
+    first = newest - HOUR if newest else _seconds(OLDEST_EVENT) or current
+    if first < limit and (newest is None or _uncounted(first, limit)):
         logs.log_run(logging.WARNING, ROLLUP.task, "cut_short", 0)
     return max(limit, min(_utc_hour(first), current - HOUR))
 
 
-def _uncounted(newest: datetime, limit: datetime) -> bool:
+def _uncounted(start: datetime, limit: datetime) -> bool:
     with role_cursor(ROLLUP.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
-        cursor.execute(UNCOUNTED, {"newest": newest, "limit": limit})
+        cursor.execute(UNCOUNTED, {"start": start, "limit": limit})
         return cursor.fetchone()[0]
 
 
