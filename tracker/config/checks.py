@@ -67,6 +67,9 @@ def check_redis_url(url: str, *, variable: str = "RECEIVER_REDIS_URL") -> str:
 
     Never shows the URL (it may hold a password).
     """
+    # Python's parser drops some of these, so what is checked here might not be what is used.
+    if any(character.isspace() or not character.isprintable() for character in url):
+        raise ImproperlyConfigured(f"{variable} must have no spaces or control characters")
     try:
         parts = urlsplit(url)
         host = parts.hostname

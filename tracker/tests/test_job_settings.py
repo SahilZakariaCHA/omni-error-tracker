@@ -110,6 +110,8 @@ def test_the_broker_is_required() -> None:
     f"{REMOTE}?ssl=x", f"{REMOTE}?transport=memory", f"{REMOTE}?virtual_host=0",
     # It takes what follows a semicolon as a second broker to fall back on.
     f"{REMOTE};redis://198.51.100.5:6379/1",
+    # Python's parser drops these characters, and Celery's doesn't, so the two could read two hosts.
+    " redis://127.0.0.1:56379/14", "\n" * 8 + "redis://127.0.0.1:56379/14", "redis://127.0.0.1\t:56379/14",
     # Unlike the receiver's, the broker's certificate is always checked.
     "rediss://127.0.0.1:6379/1?ssl_cert_reqs=none",
 ])
