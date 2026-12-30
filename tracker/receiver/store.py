@@ -78,8 +78,10 @@ INSERT_ISSUE = """
     VALUES (%s, %s, %s, %s, now(), now())
     ON CONFLICT (app_id, environment, fingerprint) DO NOTHING
 """
+# NO KEY: storing an hourly count checks that its issue exists, and a plain FOR UPDATE would wait for the
+# rollup's whole transaction. Two reports still wait for each other, and a delete for either.
 LOCK_ISSUE = """
-    SELECT id, status FROM issues WHERE app_id = %s AND environment = %s AND fingerprint = %s FOR UPDATE
+    SELECT id, status FROM issues WHERE app_id = %s AND environment = %s AND fingerprint = %s FOR NO KEY UPDATE
 """
 INSERT_EVENT = """
     INSERT INTO events (issue_id, app_id, environment, event_id, task, route, frames, timestamp, scrubbed)

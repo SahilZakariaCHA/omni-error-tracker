@@ -357,6 +357,8 @@ Each form carries what the person saw. The server locks the row, compares, and c
 
 **An app's row is always locked with `FOR NO KEY UPDATE`**, for a new key, a revoked key and an edit. A plain `FOR UPDATE` would block new issues for that app, because storing one checks that its app exists. The weaker lock still makes two admins wait for each other. Only a scrubbed report waits too, because it raises the app's counter, and the lock is held only for a moment.
 
+**An issue's row is locked the same way**, with `FOR NO KEY UPDATE`, as the receiver does: a plain `FOR UPDATE` would wait for the rollup, and hold it up.
+
 The answer to a mismatch is 409: the current page, with "Sample User changed this at 10:31. Nothing was saved." If a new report reopened the issue, nobody did it, so the text is "This issue came back since you opened the page. Nothing was saved." For a rule, what was typed stays beside the new values, and the form carries the new `updated_at`, or every retry would fail again. A lock that can't be had within 2 seconds gives 503, "Busy, try again".
 
 **Limits on a rule's fields,** checked on the server. The database only asks for more than 0, and a huge cooldown would silence alerts for years.

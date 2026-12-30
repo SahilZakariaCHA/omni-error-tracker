@@ -3,21 +3,26 @@
 import json
 import logging
 import threading
+import time
 import uuid
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
+import psycopg
 import pytest
 from django.conf import settings as django_settings
-from django.db import connection
+from django.db import connection, transaction
 from django.test import Client
 from django.utils import timezone
 
-from errors.models import App, Event, Issue
+from errors.models import App, Event, Issue, IssueHourlyCount
+from jobs.rollup import COUNT_ONE_HOUR, HOUR
 from receiver import services, store
 from receiver.contract import Contract
 from receiver.ratelimit import redis_client
-from tests.helpers import COMMITTING_APPS, raw_connection
+from tests.helpers import COMMITTING_APPS, ROLES, raw_connection
 from tests.receiver_support import (
     HTTP_CASES,
     MANIFEST,
@@ -349,7 +354,7 @@ def test_the_unique_index_still_decides_when_the_early_check_misses(monkeypatch:
 def test_an_issue_gone_before_its_lock_gives_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cleanup can delete an issue between the insert and the lock."""
     key = key_info()
-    monkeypatch.setattr(store, "LOCK_ISSUE", store.LOCK_ISSUE.replace("FOR UPDATE", "AND false FOR UPDATE"))
+    monkeypatch.setattr(store, "LOCK_ISSUE", store.LOCK_ISSUE.replace("FOR NO KEY", "AND false FOR NO KEY"))
     with pytest.raises(store.Unavailable, match=r"^IssueGone sqlstate=- constraint=-$"):
         write(key, report_of(GOOD))
     assert (Event.objects.count(), Issue.objects.count()) == (0, 0)
@@ -379,3 +384,120 @@ def test_writes_commit_for_other_connections_to_see() -> None:
 
 def test_event_times_keep_the_senders_milliseconds() -> None:
     assert store.parse_timestamp("2026-01-15T09:30:00.125Z") == datetime(2026, 1, 15, 9, 30, 0, 125000, tzinfo=UTC)
+
+
+# The issue's lock beside other sessions. Each test really commits, and sees the other side waiting.
+
+def session_as(role: str) -> psycopg.Connection:
+    """A session logged in as one of the tracker's roles, with a transaction of its own."""
+    db = connection.settings_dict
+    return psycopg.connect(host=db["HOST"], port=db["PORT"], dbname=db["NAME"], user=ROLES[role],
+                           password=f"local-only-{role}", sslmode="disable")
+
+
+def in_its_own_session(pool: ThreadPoolExecutor, work: Callable[[], object]) -> Future:
+    """Runs work in a thread, where Django opens a second connection, and closes that."""
+    def run() -> object:
+        try:
+            return work()
+        finally:
+            connection.close()
+
+    return pool.submit(run)
+
+
+def wait_until_blocked_by(pid: int) -> None:
+    """Returns once some session waits for a lock that this one holds."""
+    with raw_connection() as watcher:
+        for _ in range(100):
+            if watcher.execute("SELECT count(*) FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))",
+                               [pid]).fetchone()[0]:
+                return
+            time.sleep(0.02)
+    raise AssertionError("nothing waited for the lock")
+
+
+def backend_pid() -> int:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_backend_pid()")
+        return cursor.fetchone()[0]
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_a_report_does_not_wait_for_a_rollup_of_its_issue() -> None:
+    """Storing a count locks the issue it refers to, and one hour's transaction may last 30 seconds."""
+    key = key_info()
+    report = report_of("good/no_optional_fields.json")
+    assert write(key, report)
+    hour = timezone.now().replace(minute=0, second=0, microsecond=0)
+    with session_as("worker") as rollup:
+        # Both hours, in case one has just begun.
+        assert rollup.execute(COUNT_ONE_HOUR, {"start": hour - HOUR, "end": hour + HOUR}).rowcount == 1
+        assert write(key, report)
+        assert Issue.objects.get().event_count == 2
+        rollup.commit()
+    assert IssueHourlyCount.objects.get().count == 1
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+@pytest.mark.parametrize("status", ["unresolved", "resolved"])
+def test_two_reports_for_one_issue_wait_for_each_other_and_both_count(status: str) -> None:
+    key = key_info()
+    report = report_of("good/no_optional_fields.json")
+    assert write(key, report)
+    if status == "resolved":
+        Issue.objects.update(status="resolved", resolved_at=timezone.now(), resolved_by="subject-1")
+    with ThreadPoolExecutor(1) as pool:
+        with transaction.atomic():
+            assert write(key, report)
+            regressed_at = Issue.objects.get().regressed_at
+            second = in_its_own_session(pool, lambda: write(key, report))
+            wait_until_blocked_by(backend_pid())
+            assert not second.done()
+        assert second.result(timeout=10) is True
+    issue = Issue.objects.get()
+    assert (issue.event_count, Event.objects.count(), issue.status) == (3, 3, "unresolved")
+    # The second report saw the first one's change, so the issue came back once.
+    assert issue.regressed_at == regressed_at
+    assert (regressed_at is not None) == (status == "resolved")
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_a_report_that_waits_for_a_resolve_reopens_the_issue() -> None:
+    """It must read the status under the lock. Read before, the issue would stay resolved with a new event."""
+    key = key_info()
+    report = report_of("good/no_optional_fields.json")
+    assert write(key, report)
+    with ThreadPoolExecutor(1) as pool, session_as("screens") as screens:
+        screens.execute("UPDATE issues SET status = 'resolved', resolved_at = now(), resolved_by = 'subject-1'")
+        second = in_its_own_session(pool, lambda: write(key, report))
+        wait_until_blocked_by(screens.info.backend_pid)
+        screens.commit()
+        assert second.result(timeout=10) is True
+    issue = Issue.objects.get()
+    assert (issue.status, issue.event_count) == ("unresolved", 2)
+    assert issue.regressed_at is not None
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
+def test_cleanup_cannot_delete_an_issue_that_is_being_written_to() -> None:
+    """The lock alone stops the delete, before the event is stored. Then the new last_seen saves the issue."""
+    key = key_info()
+    report = report_of("good/no_optional_fields.json")
+    assert write(key, report)
+    Event.objects.all().delete()
+    expired = timezone.now() - timezone.timedelta(days=100)
+    Issue.objects.update(first_seen=expired, last_seen=expired)
+    cutoff = timezone.now() - timezone.timedelta(days=90)
+    with ThreadPoolExecutor(1) as pool, session_as("cleanup") as cleanup:
+        with transaction.atomic():
+            with as_receiver(), connection.cursor() as cursor:
+                cursor.execute(store.LOCK_ISSUE, [key.app_id, key.environment, contract().fingerprint(report)])
+                assert cursor.fetchone() is not None
+            delete = pool.submit(cleanup.execute, "DELETE FROM issues WHERE last_seen < %s", [cutoff])
+            wait_until_blocked_by(backend_pid())
+            assert write(key, report)
+            assert not delete.done()
+        assert delete.result(timeout=10).rowcount == 0
+        cleanup.commit()
+    assert (Issue.objects.get().event_count, Event.objects.count()) == (2, 1)
