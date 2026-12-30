@@ -32,12 +32,41 @@ ON CONFLICT (issue_id, kind, window_start) DO NOTHING
 """
 
 
+# The same for issues that came back, but a regression inside its cooldown is stored as suppressed (D6). The
+# cooldown runs from when the last alert that wasn't suppressed was made, not from its window_start: after an
+# outage the two are far apart. Compared as an age, because "now minus the cooldown" can be a date Postgres can't hold.
+REGRESSIONS = f"""
+INSERT INTO alert_log (issue_id, rule_id, kind, window_start, status)
+SELECT i.id, rule.id, %(kind)s, i.regressed_at,
+       CASE WHEN EXISTS (SELECT 1 FROM alert_log a
+                         WHERE a.issue_id = i.id AND a.kind = %(kind)s AND a.status <> 'suppressed'
+                           AND COALESCE(%(now)s::timestamptz, now()) - a.created_at
+                               < rule.cooldown_hours * interval '1 hour')
+            THEN 'suppressed' ELSE 'pending' END
+FROM issues i {RULE_FOR_ISSUE}
+WHERE i.status = 'unresolved'
+  AND i.last_seen >= COALESCE(%(now)s::timestamptz, now()) - interval '72 hours'
+  AND i.regressed_at >= COALESCE(%(now)s::timestamptz, now()) - interval '72 hours'
+  AND NOT EXISTS (SELECT 1 FROM alert_log a
+                  WHERE a.issue_id = i.id AND a.kind = %(kind)s AND a.window_start = i.regressed_at)
+ON CONFLICT (issue_id, kind, window_start) DO NOTHING
+RETURNING status
+"""
+
+
 def check_alerts(now: datetime | None = None) -> Mapping[str, int]:
-    """Records an alert for each new issue, once ever. `now` is the database's clock."""
-    return {"new_issues": _record_new_issues(now)}
+    """Records an alert for each new issue, once ever, and for each time an issue came back. `now` is the database's clock."""
+    return {"new_issues": _record_new_issues(now), **_record_regressions(now)}
 
 
 def _record_new_issues(now: datetime | None) -> int:
     with role_cursor(ALERT_CHECK.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
         cursor.execute(NEW_ISSUES, {"kind": "new_issue", "now": now})
         return cursor.rowcount
+
+
+def _record_regressions(now: datetime | None) -> dict[str, int]:
+    with role_cursor(ALERT_CHECK.role, timeout_ms=STATEMENT_TIMEOUT_MS) as cursor:
+        cursor.execute(REGRESSIONS, {"kind": "regression", "now": now})
+        statuses = [status for (status,) in cursor.fetchall()]
+        return {"regressions": statuses.count("pending"), "suppressed": statuses.count("suppressed")}

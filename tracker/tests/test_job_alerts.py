@@ -137,15 +137,153 @@ def test_it_refuses_another_role(app) -> None:
     assert checked()["new_issues"] == 1
 
 
+# Regressions, and their cooldown of 24 hours.
+
+def regressed(app: App, at: datetime) -> Issue:
+    """An old issue that has come back."""
+    return seen(app, NOW - timedelta(days=30), at, regressed_at=at)
+
+
+def comes_back(issue: Issue, at: datetime) -> None:
+    Issue.objects.filter(id=issue.id).update(status="unresolved", regressed_at=at, last_seen=at)
+
+
+def test_a_regression_gives_one_pending_alert_and_running_again_gives_none(app) -> None:
+    issue = regressed(app, NOW - MINUTE)
+    assert checked() == {"new_issues": 0, "regressions": 1, "suppressed": 0}
+    alert = AlertLog.objects.get()
+    assert (alert.issue, alert.rule, alert.kind) == (issue, AlertRule.objects.get(kind="regression"), "regression")
+    assert (alert.window_start, alert.status, alert.attempts, alert.sent_at) == (NOW - MINUTE, "pending", 0, None)
+    later = regressed(app, NOW)
+    assert checked(NOW + MINUTE) == {"new_issues": 0, "regressions": 1, "suppressed": 0}
+    assert alerts("regression") == [(issue.id, NOW - MINUTE, "pending"), (later.id, NOW, "pending")]
+
+
+@pytest.mark.parametrize("fields", [
+    {"environment": "staging"}, {"status": "ignored"},
+    {"status": "resolved", "resolved_at": NOW, "resolved_by": "subject-1"}],
+    ids=lambda fields: next(iter(fields.values())))
+def test_a_regression_elsewhere_or_closed_again_gives_none(app, fields: dict) -> None:
+    Issue.objects.filter(id=regressed(app, NOW).id).update(**fields)
+    matching = regressed(app, NOW)
+    assert checked()["regressions"] == 1
+    assert alerts("regression") == [(matching.id, NOW, "pending")]
+
+
+def test_only_regressions_in_the_last_72_hours_alert(app) -> None:
+    Issue.objects.filter(id=regressed(app, NOW - LOOK_BACK - MOMENT).id).update(last_seen=NOW)
+    matching = regressed(app, NOW - LOOK_BACK)
+    assert checked()["regressions"] == 1
+    assert alerts("regression") == [(matching.id, NOW - LOOK_BACK, "pending")]
+
+
+def test_an_apps_disabled_regression_rule_leaves_its_new_issues_alone(app) -> None:
+    AlertRule.objects.create(kind="regression", app=app, enabled=False, updated_by="subject-1")
+    regressed(app, NOW)
+    seen(app, NOW)
+    matching = regressed(an_app("other-app"), NOW)
+    assert checked() == {"new_issues": 1, "regressions": 1, "suppressed": 0}
+    assert alerts("regression") == [(matching.id, NOW, "pending")]
+
+
+@pytest.mark.parametrize(("gap", "status"), [(24 * HOUR - MOMENT, "suppressed"), (24 * HOUR, "pending")])
+def test_a_second_regression_is_suppressed_until_the_cooldown_ends(app, gap: timedelta, status: str) -> None:
+    issue = regressed(app, NOW)
+    checked()
+    again = NOW + gap
+    comes_back(issue, again)
+    matching = regressed(app, again)
+    assert checked(again)["suppressed"] == (status == "suppressed")
+    assert sorted(alerts("regression")) == [(issue.id, NOW, "pending"), (issue.id, again, status),
+                                            (matching.id, again, "pending")]
+    assert checked(again) == {"new_issues": 0, "regressions": 0, "suppressed": 0}
+
+
+def test_a_regression_alerted_late_still_gets_its_full_cooldown(app) -> None:
+    """After a 30-hour outage. The cooldown runs from the alert, not from the regression."""
+    issue = regressed(app, NOW - 30 * HOUR)
+    checked()
+    for hours, status in ((23, "suppressed"), (24, "pending")):
+        comes_back(issue, NOW + hours * HOUR)
+        checked(NOW + hours * HOUR)
+        assert alerts("regression")[-1] == (issue.id, NOW + hours * HOUR, status)
+
+
+def test_a_suppressed_alert_does_not_restart_the_cooldown(app) -> None:
+    issue = regressed(app, NOW)
+    checked()
+    for hours, status in ((20, "suppressed"), (25, "pending")):
+        comes_back(issue, NOW + hours * HOUR)
+        checked(NOW + hours * HOUR)
+        assert alerts("regression")[-1] == (issue.id, NOW + hours * HOUR, status)
+
+
+@pytest.mark.parametrize("sent", ["sent", "failed"])
+def test_an_alert_that_was_sent_or_failed_starts_the_cooldown_too(app, sent: str) -> None:
+    issue = regressed(app, NOW)
+    checked()
+    AlertLog.objects.update(status=sent)
+    comes_back(issue, NOW + HOUR)
+    matching = regressed(app, NOW + HOUR)
+    assert checked(NOW + HOUR) == {"new_issues": 0, "regressions": 1, "suppressed": 1}
+    assert AlertLog.objects.get(issue=matching).status == "pending"
+
+
+def test_an_alert_of_another_kind_starts_no_cooldown(app) -> None:
+    issue = seen(app, NOW)
+    checked()
+    comes_back(issue, NOW + HOUR)
+    assert checked(NOW + HOUR) == {"new_issues": 0, "regressions": 1, "suppressed": 0}
+    assert alerts() == [new_alert(issue)]
+
+
+def test_an_apps_own_cooldown_is_used(app) -> None:
+    AlertRule.objects.create(kind="regression", app=app, cooldown_hours=2, updated_by="subject-1")
+    mine, other = regressed(app, NOW), regressed(an_app("other-app"), NOW)
+    checked()
+    for issue in (mine, other):
+        comes_back(issue, NOW + 2 * HOUR)
+    assert checked(NOW + 2 * HOUR) == {"new_issues": 0, "regressions": 1, "suppressed": 1}
+    assert sorted(alerts("regression")[2:]) == [(mine.id, NOW + 2 * HOUR, "pending"),
+                                                (other.id, NOW + 2 * HOUR, "suppressed")]
+
+
+def test_the_longest_cooldown_the_column_holds_does_not_fail_the_run(app) -> None:
+    """2**31 - 1 hours before now is a date Postgres can't hold."""
+    AlertRule.objects.filter(kind="regression").update(cooldown_hours=2**31 - 1)
+    issue = regressed(app, NOW)
+    checked()
+    comes_back(issue, NOW + HOUR)
+    assert checked(NOW + HOUR) == {"new_issues": 0, "regressions": 0, "suppressed": 1}
+
+
+def test_without_a_given_time_the_cooldown_uses_the_databases_clock(app) -> None:
+    now = timezone.now()
+    issue, matching = regressed(app, now), regressed(app, now)
+    checked(None)
+    AlertLog.objects.filter(issue=matching).update(created_at=now - 24 * HOUR - MINUTE)
+    for each in (issue, matching):
+        comes_back(each, now + MOMENT)
+    assert checked(None) == {"new_issues": 0, "regressions": 1, "suppressed": 1}
+    assert AlertLog.objects.get(issue=matching, window_start=now + MOMENT).status == "pending"
+
+
+# Both kinds.
+
 def test_the_scheduled_task_records_alerts_and_logs_only_numbers(caplog) -> None:
     caplog.set_level(logging.DEBUG)
     seen(App.objects.create(name="planted-app", display_name=PLANTED), timezone.now(), error_type=PLANTED)
+    now = timezone.now()
+    planted = App.objects.get(name="planted-app")
+    again = regressed(planted, now)
+    AlertLog.objects.create(issue=again, kind="regression", window_start=now - HOUR)
+    regressed(planted, now)
     with logged_in_as("worker"):
         tasks.alert_check()
-    assert len(alerts()) == 1
+    assert (len(alerts()), len(alerts("regression"))) == (1, 3)
     [line] = [record.getMessage() for record in caplog.records if record.name == "jobs"]
     assert line.startswith("job=jobs.alert_check status=ok seconds=")
-    assert " new_issues=1" in line
+    assert line.endswith(" new_issues=1 regressions=1 suppressed=1")
     assert PLANTED not in caplog.text
     assert "planted-app" not in caplog.text
 
