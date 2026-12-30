@@ -5,7 +5,8 @@ from django.conf import settings
 from django.db import DatabaseError, IntegrityError, OperationalError, connection
 
 from config.database import WrongRole, describe, role_cursor
-from tests.helpers import ROLES, as_role
+from receiver import store
+from tests.helpers import COMMITTING_APPS, ROLES, as_role
 
 PLANTED = "Jane Testpatient"
 TIMEOUT_MS = 4321
@@ -51,7 +52,14 @@ def test_each_caller_sets_its_own_timeout() -> None:
                 assert current_timeout_ms(cursor) == timeout_ms
 
 
-@pytest.mark.django_db(transaction=True, available_apps=["errors", "alerts"])
+@pytest.mark.django_db
+def test_the_receiver_uses_its_own_timeout_setting(settings) -> None:
+    settings.RECEIVER_STATEMENT_TIMEOUT_MS = TIMEOUT_MS
+    with as_role("receiver"), store._cursor() as cursor:
+        assert current_timeout_ms(cursor) == TIMEOUT_MS
+
+
+@pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
 def test_the_timeout_ends_with_the_transaction() -> None:
     with connection.cursor() as cursor:
         before = current_timeout_ms(cursor)
@@ -66,9 +74,10 @@ def test_the_timeout_ends_with_the_transaction() -> None:
 
 @pytest.mark.django_db
 def test_a_statement_over_the_timeout_is_cancelled() -> None:
+    """The sleep is under the receiver's 3 seconds, so only the timeout given here can end it."""
     with as_role("cleanup"), pytest.raises(OperationalError) as caught, \
             role_cursor("cleanup", timeout_ms=50) as cursor:
-        cursor.execute("SELECT pg_sleep(5)")
+        cursor.execute("SELECT pg_sleep(1)")
     assert describe(caught.value) == "QueryCanceled sqlstate=57014 constraint=-"
 
 
