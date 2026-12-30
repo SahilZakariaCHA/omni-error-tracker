@@ -383,21 +383,24 @@ def test_the_scheduled_task_records_alerts_and_logs_only_numbers(caplog) -> None
 
 
 @pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
-def test_two_runs_at_once_record_an_issue_once() -> None:
+@pytest.mark.parametrize(("make", "kind", "one"), [(seen, "new_issue", (1, 0, 0)), (regressed, "regression", (0, 1, 0))],
+                         ids=["new_issue", "regression"])
+def test_two_runs_at_once_record_an_alert_once(make, kind: str, one: tuple) -> None:
     """With the job's lock bypassed. The first run's insert is held uncommitted until the second waits for it."""
     app = an_app()
-    issue = seen(app, NOW)
+    issue = make(app, NOW)
     with ThreadPoolExecutor(1) as pool, session_as("worker") as first:
-        assert first.execute(RECORD_ALERTS, {"now": NOW}).fetchone() == (1, 0, 0)
-        only_the_second_sees = seen(app, NOW)
+        assert first.execute(RECORD_ALERTS, {"now": NOW}).fetchone() == one
+        only_the_second_sees = make(app, NOW)
 
-        def second_run() -> dict[str, int]:
+        def second_run() -> tuple[int, ...]:
             with logged_in_as("worker"):
-                return dict(check_alerts(NOW))
+                return tuple(check_alerts(NOW).values())
 
         second = in_its_own_session(pool, second_run)
         wait_until_blocked_by(first.info.backend_pid)
         assert not second.done()
         first.commit()
-        assert second.result(timeout=10)["new_issues"] == 1
-    assert sorted(alerts()) == [new_alert(issue), new_alert(only_the_second_sees)]
+        assert second.result(timeout=10) == one
+    assert AlertLog.objects.count() == 2
+    assert {(alert[0], alert[2]) for alert in alerts(kind)} == {(issue.id, "pending"), (only_the_second_sees.id, "pending")}
