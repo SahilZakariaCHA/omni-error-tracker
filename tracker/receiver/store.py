@@ -1,4 +1,5 @@
 """Every SQL statement the receiver runs, and the only receiver module that touches the database.
+The cursor, with its role check and timeout, is the one every service shares (config/database.py).
 
 Parameterised raw SQL on the columns the receiver role is granted (tracker README: the ORM's
 create() and save() are refused under those grants). Any database error becomes Unavailable,
@@ -7,16 +8,16 @@ refused row's values (S8), so it never reaches a log or a response.
 """
 
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from django.conf import settings
 from django.db import Error as DatabaseError
-from django.db import connection, transaction
 from psycopg.types.json import Jsonb
 
+from config.database import describe, role_cursor
 from receiver.keys_lookup import KeyInfo
 
 T = TypeVar("T")
@@ -31,35 +32,13 @@ FIND_KEY = """
 """
 
 
-class WrongRole(DatabaseError):
-    """Logged in as a role other than the receiver's, under which the column grants don't hold."""
-
-
 class Unavailable(Exception):
     """The database couldn't answer. The message is a safe description, never Postgres's text."""
 
 
-def describe(error: BaseException) -> str:
-    """The driver's error class (such as QueryCanceled), its SQLSTATE and constraint name. Nothing else."""
-    cause = error.__cause__
-    name = type(cause).__name__ if cause is not None else type(error).__name__
-    sqlstate = getattr(cause, "sqlstate", None) or "-"
-    constraint = getattr(getattr(cause, "diag", None), "constraint_name", None) or "-"
-    return f"{name} sqlstate={sqlstate} constraint={constraint}"
-
-
-@contextmanager
-def _cursor() -> Iterator[Any]:
-    """A cursor in its own transaction, under the receiver's statement timeout and role.
-
-    The role is read in the same statement as the timeout is set, so the check costs no round trip.
-    """
-    with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("SELECT set_config('statement_timeout', %s, true), current_user",
-                       [str(settings.RECEIVER_STATEMENT_TIMEOUT_MS)])
-        if cursor.fetchone()[1] != settings.TRACKER_DB_ROLES["receiver"]:
-            raise WrongRole
-        yield cursor
+def _cursor() -> AbstractContextManager[Any]:
+    """A cursor in its own transaction, under the receiver's statement timeout and role."""
+    return role_cursor("receiver", timeout_ms=settings.RECEIVER_STATEMENT_TIMEOUT_MS)
 
 
 def _run(work: Callable[[Any], T]) -> T:

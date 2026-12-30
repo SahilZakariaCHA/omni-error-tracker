@@ -46,6 +46,20 @@ DATABASES = {
     }
 }
 
+# Added to OPTIONS by the services that use them (the receiver). Migrations and admin commands don't.
+# A database that stops answering gives 503 within the catcher's 10 seconds a try, not after the
+# operating system's minutes of TCP retransmission (libpq connection parameters):
+# - connect_timeout ends a new connection that gets no answer. libpq's smallest useful value is 2.
+# - keepalives probe an idle connection after 5 s. With tcp_user_timeout set, Linux drops it once
+#   probes have gone unanswered past that timeout, about 6 s after its path died; keepalives_count
+#   then doesn't decide. Configured, not live-tested: the live test covers a request on it.
+# - tcp_user_timeout ends a request waiting on a dead connection, such as Django's health check
+#   at the start of each request, once sent data has gone 5 s unacknowledged.
+# A dead kept-alive connection therefore gives 503 after about 7 s: 5 for the check, 2 to reconnect.
+DATABASE_CONNECT_SECONDS = 2
+DATABASE_TCP_OPTIONS = {"connect_timeout": DATABASE_CONNECT_SECONDS, "keepalives": 1, "keepalives_idle": 5,
+                        "keepalives_interval": 1, "keepalives_count": 3, "tcp_user_timeout": 5000}
+
 # Roles are created outside Django (locally by docker/postgres/init, in production by ops).
 # Migrations grant privileges to them by these names.
 TRACKER_DB_ROLES = {

@@ -119,7 +119,7 @@ Tests check all of this, including that the triggers stay enabled.
   - `contract.py`: strict JSON, schema, scrubbing and fingerprint, read from `contract/v1`;
   - `keys_lookup.py`: the key cache and lookup;
   - `ratelimit.py`: the Redis bucket;
-  - `store.py`: every SQL statement;
+  - `store.py`: every SQL statement, on the role-checked cursor that all services share (`config/database.py`);
   - `views.py`: the checks in the contract's order.
 - **Serving it.** On its own: `gunicorn config.wsgi_receiver:application` from `tracker/`, with `TRACKER_DB_USER` set to the receiver role. Inside another Django project: include `receiver.urls`.
   - gunicorn reads `tracker/gunicorn.conf.py`. It sets threaded workers (`gthread`), because the default `sync` worker can't keep connections alive. It also sets request-line and header limits, worker timeouts and no access log.
