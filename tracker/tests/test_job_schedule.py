@@ -8,6 +8,7 @@ from celery.beat import Scheduler
 from jobs.celery_app import app as worker_app
 from jobs.schedule import app as beat_app
 from tests.jobs_support import beat_environment, broker, run, worker_environment
+from tests.live_receiver import SilentDatabase
 
 MINUTE = 60
 DAY = 24 * 60 * MINUTE
@@ -220,3 +221,20 @@ def test_both_refuse_an_unchecked_broker_url(code: str, environment) -> None:
     result = run("-c", code, environment=environment(JOBS_BROKER_URL="redis://cache.internal.example.com:6379/1"))
     assert result.returncode != 0
     assert "JOBS_BROKER_URL must use rediss://" in result.stderr
+
+
+SEND = "from jobs.%s import app; app.send_task('probe.never_run', queue='probe', retry=False)"
+
+
+@pytest.mark.parametrize(("module", "environment"), [("celery_app", worker_environment),
+                                                     ("schedule", beat_environment)], ids=["workers", "beat"])
+def test_a_broker_that_stops_answering_gives_an_error(module: str, environment) -> None:
+    """Without a timeout beat waits on it for ever, and every job stops with no line in any log."""
+    silent = SilentDatabase()
+    try:
+        result = run("-c", SEND % module, environment=environment(
+            JOBS_BROKER_URL=f"redis://127.0.0.1:{silent.port}/14"))
+    finally:
+        silent.close()
+    assert result.returncode != 0
+    assert "Timeout" in result.stderr

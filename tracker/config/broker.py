@@ -39,6 +39,10 @@ def check_broker(variable: str, url: str) -> tuple[str, dict[str, Any] | None]:
     return parts._replace(query="", fragment="").geturl(), use_ssl
 
 
+# Kombu waits for ever by default. A broker that stops answering without closing the connection
+# would then hang beat, and no job would run again. Now beat logs an error and goes on to the next one due. Far above
+# the second for which a waiting worker's own read blocks.
+BROKER_TIMEOUTS = {"socket_connect_timeout": 5, "socket_timeout": 10, "socket_keepalive": True}
 CELERY_PREFIX = "CELERY_"
 
 
@@ -59,6 +63,7 @@ def celery_settings(url: str, use_ssl: dict[str, Any] | None) -> dict[str, Any]:
     return {
         "broker_url": url,
         "broker_use_ssl": use_ssl,
+        "broker_transport_options": dict(BROKER_TIMEOUTS),
         "broker_connection_retry_on_startup": True,
         "task_serializer": "json",
         "accept_content": ["json"],
