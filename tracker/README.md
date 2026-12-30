@@ -53,7 +53,7 @@ The receiver's entry point (`config/settings/receiver.py`) adds these:
 
 | Variable | Meaning |
 |---|---|
-| `RECEIVER_REDIS_URL` | The rate-limit store. Required. `rediss://` unless Redis is on loopback |
+| `RECEIVER_REDIS_URL` | The rate-limit store. Required. `rediss://` unless Redis is on loopback, and then `ssl_ca_certs` (the CA file) is the only TLS option it may set |
 | `RECEIVER_RATE_PER_SECOND`, `RECEIVER_RATE_BURST` | Per-key token bucket (proposal: 20 and 200) |
 | `RECEIVER_RATE_LIMIT_FAIL_OPEN` | `true` lets reports through while Redis is down; `false` answers 429 (proposal: true) |
 | `RECEIVER_KEY_CACHE_SECONDS` | How long a found key is cached per process, 0 to 60, and so how long a revoked key may keep working (proposal: 30) |

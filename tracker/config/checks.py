@@ -1,6 +1,7 @@
 """Start-up checks on settings. Each raises ImproperlyConfigured naming the problem, never a value."""
 
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -46,12 +47,22 @@ def check_role_name(variable: str, name: str) -> str:
 
 
 REDIS_SCHEMES = frozenset({"redis", "rediss"})
+# The only TLS option a Redis URL may carry off loopback. redis-py takes many more, and several turn
+# off or weaken the certificate or host name check, so the others are refused by name, not one by one.
+REDIS_CA_OPTION = "ssl_ca_certs"
+
+
+def tls_options(url: str) -> set[str]:
+    """The names of the URL's TLS options, decoded as redis-py decodes them, in any case."""
+    names = parse_qs(urlsplit(url).query, keep_blank_values=True)
+    return {name for name in names if name.strip().lower().startswith("ssl")}
 
 
 def check_redis_url(url: str) -> str:
-    """redis:// or rediss://, with plain redis:// only on loopback. Never shows the URL (it may hold a password)."""
-    from urllib.parse import urlsplit
+    """redis:// or rediss://. Off loopback, only rediss:// with its checks left on.
 
+    Never shows the URL (it may hold a password).
+    """
     try:
         parts = urlsplit(url)
         host = parts.hostname
@@ -62,6 +73,9 @@ def check_redis_url(url: str) -> str:
         raise ImproperlyConfigured("RECEIVER_REDIS_URL must be a redis:// or rediss:// URL with a host")
     if parts.scheme == "redis" and not is_loopback(host):
         raise ImproperlyConfigured("RECEIVER_REDIS_URL must use rediss:// when Redis isn't on loopback")
+    if not is_loopback(host) and tls_options(url) - {REDIS_CA_OPTION}:
+        raise ImproperlyConfigured(f"RECEIVER_REDIS_URL may set no TLS option but {REDIS_CA_OPTION} "
+                                   "when Redis isn't on loopback")
     return url
 
 

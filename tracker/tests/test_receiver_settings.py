@@ -1,6 +1,10 @@
 """The receiver's entry point and its settings checks (phase 3 of step 4)."""
 
+import inspect
+import ssl
+
 import pytest
+import redis
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
@@ -27,6 +31,47 @@ def test_plain_redis_is_refused_off_loopback_without_showing_the_url() -> None:
 def test_other_redis_urls_are_refused(url: str) -> None:
     with pytest.raises(ImproperlyConfigured, match="RECEIVER_REDIS_URL"):
         check_redis_url(url)
+
+
+REMOTE = "rediss://cache.internal.example.com:6379/0"
+CA_FILE = "ssl_ca_certs=/run/tls/ca.crt"
+# Every TLS option the installed redis-py takes, so one added by an upgrade is refused too.
+TLS_OPTIONS = sorted(name for name in inspect.signature(redis.SSLConnection.__init__).parameters
+                     if name.startswith("ssl_"))
+WEAKENED = [
+    "ssl_cert_reqs=none", "ssl_cert_reqs=optional", "ssl_check_hostname=false", "ssl_check_hostname=0",
+    "ssl_check_hostname=No", "ssl%5Fcert%5Freqs=none", "%73sl_check_hostname=false", "SSL_CERT_REQS=none",
+    "ssl_exclude_verify_flags=VERIFY_X509_STRICT", "ssl_ciphers=ALL:@SECLEVEL=0", "ssl_min_version=768",
+    "ssl_cert_reqs=required&ssl_cert_reqs=none", f"{CA_FILE}&ssl_cert_reqs=none", "db=1&ssl_cert_reqs=none",
+]
+
+
+@pytest.mark.parametrize("options", WEAKENED)
+def test_a_remote_url_that_weakens_tls_is_refused_without_showing_it(options: str) -> None:
+    with pytest.raises(ImproperlyConfigured, match=r"RECEIVER_REDIS_URL.*ssl_ca_certs") as caught:
+        check_redis_url(f"rediss://user:{PASSWORD}@cache.internal.example.com:6379/0?{options}")
+    for private in (PASSWORD, "cache.internal", options):
+        assert private not in str(caught.value)
+
+
+@pytest.mark.parametrize("name", [name for name in TLS_OPTIONS if name != "ssl_ca_certs"])
+def test_every_other_tls_option_redis_py_has_is_refused(name: str) -> None:
+    with pytest.raises(ImproperlyConfigured, match="RECEIVER_REDIS_URL"):
+        check_redis_url(f"{REMOTE}?{name}=1")
+
+
+@pytest.mark.parametrize("url", [REMOTE, f"{REMOTE}?{CA_FILE}", f"{REMOTE}?{CA_FILE}&health_check_interval=30"])
+def test_an_accepted_remote_url_gives_a_fully_checked_connection(url: str) -> None:
+    pool = redis.Redis.from_url(check_redis_url(url)).connection_pool
+    connection = pool.make_connection()
+    assert isinstance(connection, redis.SSLConnection)
+    assert (connection.cert_reqs, connection.check_hostname) == (ssl.CERT_REQUIRED, True)
+    assert connection.ca_certs == ("/run/tls/ca.crt" if CA_FILE in url else None)
+
+
+def test_tls_checks_may_be_turned_off_on_loopback() -> None:
+    url = "rediss://localhost:6379/0?ssl_cert_reqs=none"
+    assert check_redis_url(url) == url
 
 
 @pytest.mark.parametrize(("text", "expected"), [("0", 0), ("30", 30), ("60", 60)])
@@ -134,8 +179,6 @@ def test_the_services_are_built_when_django_starts() -> None:
 
 
 def test_the_wsgi_entry_point_uses_the_receiver_settings() -> None:
-    import inspect
-
     from config import wsgi_receiver
 
     assert '"config.settings.receiver"' in inspect.getsource(wsgi_receiver)
