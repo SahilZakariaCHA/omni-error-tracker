@@ -93,8 +93,9 @@ def test_other_environments_and_closed_issues_give_none(app, fields: dict) -> No
 
 
 def test_only_issues_first_seen_in_the_last_72_hours_alert(app) -> None:
+    """The one that alerts happened once, 72 hours ago. After an outage it must still be announced."""
     seen(app, NOW - LOOK_BACK - MOMENT, last=NOW)
-    matching = seen(app, NOW - LOOK_BACK, last=NOW)
+    matching = seen(app, NOW - LOOK_BACK)
     assert checked()["new_issues"] == 1
     assert alerts() == [new_alert(matching)]
 
