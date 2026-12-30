@@ -2,6 +2,7 @@
 
 import inspect
 import ssl
+import traceback
 
 import pytest
 import redis
@@ -67,6 +68,21 @@ def test_an_accepted_remote_url_gives_a_fully_checked_connection(url: str) -> No
     assert isinstance(connection, redis.SSLConnection)
     assert (connection.cert_reqs, connection.check_hostname) == (ssl.CERT_REQUIRED, True)
     assert connection.ca_certs == ("/run/tls/ca.crt" if CA_FILE in url else None)
+
+
+# Read as a port, a path or a query, part of such a password ends up in the library's own error.
+@pytest.mark.parametrize("password", ["PW-CANARY/x", "PW-CANARY#x", "PW-CANARY?x", "12/PW-CANARY", "12#PW-CANARY",
+                                      "12?PW-CANARY"])
+@pytest.mark.parametrize("host", ["cache.internal.example.com", "127.0.0.1"])
+def test_a_password_that_needs_encoding_is_refused_without_showing_it(password: str, host: str) -> None:
+    with pytest.raises(ImproperlyConfigured, match="RECEIVER_REDIS_URL") as caught:
+        check_redis_url(f"rediss://user:{password}@{host}/0")
+    assert "CANARY" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_an_encoded_password_is_accepted() -> None:
+    client = redis.Redis.from_url(check_redis_url("rediss://user:a%2Fb%23c%3Fd%40e@cache.internal.example.com/0"))
+    assert client.connection_pool.connection_kwargs["password"] == "a/b#c?d@e"
 
 
 def test_tls_checks_may_be_turned_off_on_loopback() -> None:

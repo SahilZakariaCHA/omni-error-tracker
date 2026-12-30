@@ -70,11 +70,16 @@ def check_redis_url(url: str, *, variable: str = "RECEIVER_REDIS_URL") -> str:
     try:
         parts = urlsplit(url)
         host = parts.hostname
+        # Reading the port checks it. A "/", "#" or "?" left unencoded in the password ends the host
+        # part early, and redis-py's own error would then quote the password as the port.
+        _ = parts.port
     except ValueError:
         host = None
         parts = None
     if parts is None or parts.scheme not in REDIS_SCHEMES or not host:
         raise ImproperlyConfigured(f"{variable} must be a redis:// or rediss:// URL with a host")
+    if "@" in f"{parts.path}{parts.query}{parts.fragment}":
+        raise ImproperlyConfigured(f"{variable} has an '@' after its host; percent-encode the password")
     if parts.scheme == "redis" and not is_loopback(host):
         raise ImproperlyConfigured(f"{variable} must use rediss:// when Redis isn't on loopback")
     if not is_loopback(host) and tls_options(url) - {REDIS_CA_OPTION}:
