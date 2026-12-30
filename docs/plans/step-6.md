@@ -488,7 +488,7 @@ The tests in 8g to 8i need a real restore. The scratch database is copied (`CREA
 
 **Phase 9b2: the scan covers the jobs**
 - `e2e/places.py` already reads Redis lists, sets and sorted sets, and from 9b1 both of the tracker's Redis databases. It reads the files in `/tmp` and `/dev/shm` of the receiver and sample containers only, so the three new containers are added (`FILE_SERVICES`). Beat's schedule file is there.
-- Workers take messages at once and Redis deletes empty lists, so the queues are normally empty. Only Celery's own sets of queue names stay. The test stops both workers and sends every schedule entry first.
+- Workers take messages at once and Redis deletes empty lists, so the queues are normally empty. Only Celery's own keys about its queues stay. The test stops both workers and sends every schedule entry first.
 - Tests:
   - **each of the two queues holds at least one message when it is scanned**, and the scan finds nothing there or in the three new containers' logs;
   - **a value planted in a queued message is found**, and so is one in a set and one in a sorted set, each with its own value. They are then deleted and no longer found;
