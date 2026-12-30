@@ -8,7 +8,7 @@ from django.db import connection
 
 from config.database import WrongRole
 from errors.models import Event, IssueHourlyCount
-from jobs.rollup import roll_up
+from jobs.rollup import _database_now, roll_up
 from tests.helpers import an_app, an_event, an_issue, as_role
 
 pytestmark = pytest.mark.django_db
@@ -67,6 +67,17 @@ def test_hours_are_utc_in_any_session_time_zone(issue, zone: str) -> None:
     with connection.cursor() as cursor:  # Django would misread the stored hours in the other zone
         cursor.execute("SET LOCAL TIME ZONE 'UTC'")
     assert counts(issue) == {hour - timedelta(hours=1): 1, hour: 2}
+
+
+@pytest.mark.parametrize("zone", ["Asia/Kolkata", "America/New_York", "Pacific/Chatham"])
+def test_the_databases_clock_is_read_right_in_any_session_time_zone(zone: str) -> None:
+    """To the second, so a mistake shows whatever the minute the test runs at."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT now()")
+        now = cursor.fetchone()[0]
+        cursor.execute(f"SET LOCAL TIME ZONE '{zone}'")
+    with as_role("worker"):
+        assert _database_now() == now.replace(microsecond=0)
 
 
 def test_a_given_time_in_another_zone_means_the_same_hours(issue) -> None:
