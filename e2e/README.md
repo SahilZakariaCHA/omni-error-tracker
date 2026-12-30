@@ -70,13 +70,14 @@ A clean scan means that these fake values weren't found in these places on this 
 
 **Tables that are still empty**
 
-"Every table" includes empty ones. Nothing in step 5 writes to these, so the scan is no evidence about them:
+"Every table" includes empty ones. Nothing in this stack writes to these, so the scan is no evidence about them:
 
 - `audit_log`
 - `audit_exports`
 - `alert_log`
-- `alert_rules`
 - `issue_hourly_counts`
+
+`alert_rules` holds only the three default rules, which a migration adds. No report reaches it, so it is no evidence either.
 
 **What the scan doesn't recognise or read**
 
