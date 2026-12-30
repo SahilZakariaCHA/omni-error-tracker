@@ -9,6 +9,7 @@ from celery import Task
 
 from jobs import schedule
 from jobs.celery_app import app
+from jobs.rollup import roll_up
 from jobs.runner import run
 
 Work = Callable[[], Mapping[str, int]]
@@ -27,7 +28,7 @@ def not_built() -> Mapping[str, int]:
     raise NotImplementedError
 
 
-rollup = scheduled(schedule.ROLLUP, not_built)  # phase 3a
+rollup = scheduled(schedule.ROLLUP, roll_up)
 alert_check = scheduled(schedule.ALERT_CHECK, not_built)  # phase 5a
 spike_check = scheduled(schedule.SPIKE_CHECK, not_built)  # phase 6a
 audit_export = scheduled(schedule.AUDIT_EXPORT, not_built)  # phase 8a

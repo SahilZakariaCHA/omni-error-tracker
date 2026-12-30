@@ -214,3 +214,10 @@ def test_an_ordinary_failure_logs_one_line(worker) -> None:
     worker.stop()
     log = worker.log.read_text()
     assert len(re.findall("job=probe.database_error ", log)) == 1, log
+
+
+def test_the_real_rollup_runs_in_a_real_worker(worker) -> None:
+    """Under tracker_worker's own login, with the task the schedule names. The test database is empty."""
+    send("jobs.rollup")
+    log = worker.wait_for("job=jobs.rollup")
+    assert re.search(r"\[INFO\] job=jobs.rollup status=ok seconds=\d+\.\d hours=2 rows=0$", log, re.MULTILINE)
