@@ -213,7 +213,7 @@ For step 10: set `max_connections` to 200, deploy one service at a time, and ala
 
 **Celery settings.** JSON only, no result backend, late acknowledgement off (the next scheduled run repeats the work), soft and hard time limits per job. Both workers and beat start with `celery --quiet -A ...`, or they print a banner straight to stdout. The option goes before the subcommand. The hard limit also ends a job stuck on a hung Postgres server, which the statement timeout can't do.
 
-**The broker's certificate.** Celery's Redis code doesn't verify it unless told to: for a plain `rediss://` URL it logs a warning and turns the check off. So for every `rediss://` broker the settings set `broker_use_ssl` with `ssl_cert_reqs` required and host names checked, for the workers and beat alike. `ssl_` options in the URL itself are refused, except `ssl_ca_certs`, which names the CA file.
+**The broker's certificate.** Celery's Redis code doesn't verify it unless told to: for a plain `rediss://` URL it logs a warning and turns the check off. So for every `rediss://` broker the settings set `broker_use_ssl` with `ssl_cert_reqs` required and host names checked, for the workers and beat alike. `ssl_` options in the URL itself are refused, except `ssl_ca_certs`, which names the CA file. The settings copy it into `broker_use_ssl`, because Celery ignores the URL's `ssl_` options once that is set.
 
 **Beat's schedule file.** Beat writes one, by default in its working folder. In the image that folder belongs to root, and in the end-to-end stack the whole image is read-only. Beat therefore runs with `--schedule` pointing into `/tmp`.
 
@@ -238,7 +238,7 @@ In each phase: write the tests and watch them fail; implement; run the tracker s
 - Tests:
   - each new setting refuses bad values, naming the variable and never the value;
   - **29 days is refused and 30 accepted, for each of the three retention settings**;
-  - a `rediss://` broker URL always gives a verified connection, and one that asks for less is refused (section 5);
+  - a `rediss://` broker URL always gives a verified connection that uses the URL's CA file, read from the broker connection's own parameters, and one that asks for less is refused (section 5);
   - the three keepalive settings, read back from a job's session over TCP, are the ones in section 5.
 - Commit: `feat: add settings for the background jobs`.
 - **A separate `fix:` commit, first.** Found in the recheck: `check_redis_url` accepts a `rediss://` URL off loopback that turns the certificate check off (`?ssl_cert_reqs=none`) or the host name check (`?ssl_check_hostname=false`). `RECEIVER_REDIS_URL` has this gap today. The default is safe, because redis-py verifies both unless told not to. You decided on 2026-12-30 to fix it here and not in phase 1a.
