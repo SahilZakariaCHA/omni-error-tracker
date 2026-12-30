@@ -5,6 +5,5 @@ pytest-django==4.14.0
 ruff==0.17.8
 
 # Test hosts for the catcher. It must not depend on these itself.
-# (gunicorn, also a host, comes in through tracker/requirements.txt.)
-celery==5.7.0
+# (gunicorn and celery, also hosts, come in through tracker/requirements.txt.)
 Django==5.2.20

@@ -40,6 +40,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     from tests.redis_check import check_redis
 
     check_redis(settings.RECEIVER_REDIS_URL)
+    check_redis(settings.JOBS_BROKER_URL, variable="JOBS_BROKER_URL", database="14")
     from tests.db_admin import hand_back_leftover_database
 
     test_name = db.get("TEST", {}).get("NAME") or f"test_{db['NAME']}"

@@ -3,3 +3,5 @@ psycopg[binary]==3.3.10
 jsonschema==4.26.0
 redis==8.2.1
 gunicorn==27.0.1
+# The redis extra also installs packaging, which Celery's Redis code imports.
+celery[redis]==5.7.0

@@ -10,7 +10,9 @@ from config.broker import check_broker
 from config.checks import check_choice, check_number
 
 from .base import *
-from .base import DATABASE_TCP_OPTIONS, DATABASES, env
+from .base import DATABASE_TCP_OPTIONS, DATABASES, INSTALLED_APPS, env
+
+INSTALLED_APPS = [*INSTALLED_APPS, "jobs"]
 
 # The other direction from DATABASE_TCP_OPTIONS: Postgres probes the worker. If a worker's host
 # disappears, its session, and the lock its job holds, are gone after about a minute (30 + 3 x 10

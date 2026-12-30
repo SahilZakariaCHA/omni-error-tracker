@@ -4,6 +4,7 @@ It loads no Django settings, so beat, which runs without them, uses the same che
 """
 
 import ssl
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -36,3 +37,33 @@ def check_broker(variable: str, url: str) -> tuple[str, dict[str, Any] | None]:
             raise ImproperlyConfigured(f"{variable} must name one file in {REDIS_CA_OPTION}")
         use_ssl[REDIS_CA_OPTION] = files[0]
     return parts._replace(query="", fragment="").geturl(), use_ssl
+
+
+CELERY_PREFIX = "CELERY_"
+
+
+def refuse_celery_variables(environment: Mapping[str, str]) -> None:
+    """Refuses every CELERY_ variable. Celery puts several of them before its own settings.
+
+    CELERY_BROKER_URL, for one, would go around the check on JOBS_BROKER_URL. Celery's command line
+    turns its --broker option, and a plain BROKER_URL, into that variable before it loads the app.
+    """
+    names = sorted(name for name in environment if name.startswith(CELERY_PREFIX))
+    if names:
+        raise ImproperlyConfigured(f"{', '.join(names)} must not be set, by itself, by the same name without "
+                                   "CELERY_ or by an option: the jobs take their broker from JOBS_BROKER_URL only")
+
+
+def celery_settings(url: str, use_ssl: dict[str, Any] | None) -> dict[str, Any]:
+    """What the workers' app and beat's app have in common. Takes what check_broker returned."""
+    return {
+        "broker_url": url,
+        "broker_use_ssl": use_ssl,
+        "broker_connection_retry_on_startup": True,
+        "task_serializer": "json",
+        "accept_content": ["json"],
+        "result_backend": None,
+        "task_ignore_result": True,
+        "timezone": "UTC",
+        "enable_utc": True,
+    }

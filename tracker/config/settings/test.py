@@ -14,9 +14,17 @@ LOCAL_DEFAULTS = {
     "TRACKER_ADMIN_PASSWORD": "local-only-superuser",
     # Database 15 of the local Redis, so tests never touch a developer's own buckets.
     "RECEIVER_REDIS_URL": "redis://127.0.0.1:56379/15",
+    # And database 14 for the jobs' queues.
+    "JOBS_BROKER_URL": "redis://127.0.0.1:56379/14",
 }
 for _name, _value in LOCAL_DEFAULTS.items():
     os.environ.setdefault(_name, _value)
 
+# Only the jobs' broker and app: the rest of their settings are tested in processes of their own.
+from .jobs import JOBS_BROKER_URL, JOBS_BROKER_USE_SSL  # noqa: F401
+
 # The tests run the receiver's settings, which include everything in base.
 from .receiver import *
+from .receiver import INSTALLED_APPS
+
+INSTALLED_APPS = [*INSTALLED_APPS, "jobs"]
