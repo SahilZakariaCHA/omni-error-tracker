@@ -272,23 +272,39 @@ def test_counts_from_before_it_came_back_are_left_out(app) -> None:
 
 
 @pytest.mark.parametrize("back", [False, True], ids=["new", "came back"])
-def test_nothing_spikes_until_24_hours_after_the_start(app, back: bool) -> None:
-    """At exactly 10:00, so that yesterday's hour began with the issue and can be compared at once."""
+@pytest.mark.parametrize("now", [CURRENT, NOW, CURRENT + HOUR - MOMENT], ids=["10:00", "10:20", "just before 11:00"])
+def test_nothing_spikes_until_both_hours_have_a_full_past_day(app, now: datetime, back: bool) -> None:
+    """The last 60 minutes touch the hours from 09:00 and 10:00, so the issue must have begun by 09:00 yesterday."""
     def started(at: datetime) -> dict[str, datetime]:
         return {"first_seen": at - 30 * DAY, "regressed_at": at} if back else {"first_seen": at}
 
-    an_issue_with(app, 50, at=CURRENT, **started(CURRENT - DAY + MOMENT))
-    matching = an_issue_with(app, 50, at=CURRENT, **started(CURRENT - DAY))
-    assert spikes(CURRENT) == {matching.id: (50, 0)}
+    an_issue_with(app, 50, at=now, **started(CURRENT - HOUR - DAY + MOMENT))
+    matching = an_issue_with(app, 50, at=now, **started(CURRENT - HOUR - DAY))
+    assert spikes(now) == {matching.id: (50, 0)}
 
 
-def test_an_issue_with_no_full_hour_to_compare_yet_is_skipped(app) -> None:
-    """Over 24 hours old, but yesterday's hour had begun before it. At 11:00 there is one that hadn't."""
-    issue = an_issue_with(app, 50, first_seen=CURRENT - DAY + MINUTE)
-    matching = an_issue_with(app, 50)
-    assert spikes() == {matching.id: (50, 0)}
-    add_events(issue, 50, CURRENT + HOUR)
-    assert spikes(CURRENT + HOUR)[issue.id] == (100, 0)
+def test_a_busy_hour_with_no_past_day_yet_is_not_a_spike(app) -> None:
+    """It began at 09:01 yesterday, and is busy from 09:00 and quiet from 10:00 every day. At 10:05 today, yesterday's
+    quiet hour is a full one and its busy hour isn't. Compared with the quiet one alone, a usual morning would spike."""
+    at_5_past = CURRENT + 5 * MINUTE
+    issue = an_issue_with(app, 100, at=CURRENT - 5 * MINUTE, first_seen=CURRENT - HOUR - DAY + MINUTE)
+    counted(issue, 2)
+    counted(issue, 100, hour=CURRENT - HOUR)
+    matching = an_issue_with(app, 50, at=at_5_past)
+    assert spikes(at_5_past) == {matching.id: (50, 0)}
+
+
+def test_a_real_spike_alerts_as_soon_as_both_hours_can_be_compared(app) -> None:
+    """Begun at 09:01 yesterday, so at 10:59 it is skipped and at 11:00 it isn't."""
+    began = CURRENT - HOUR - DAY + MINUTE
+    under, issue = (an_issue_with(app, 0, first_seen=began) for _ in range(2))
+    for each, events in ((under, 149), (issue, 150)):
+        counted(each, 30)
+        counted(each, 30, hour=CURRENT + HOUR)
+        add_events(each, events, CURRENT + 30 * MINUTE)
+    matching = an_issue_with(app, 50, at=CURRENT + 30 * MINUTE)
+    assert spikes(CURRENT + HOUR - MINUTE) == {matching.id: (50, 0)}
+    assert spikes(CURRENT + HOUR) == {matching.id: (50, 0), issue.id: (150, 30)}
 
 
 # Recording, and the cooldown of 6 hours.

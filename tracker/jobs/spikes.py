@@ -24,8 +24,9 @@ ROLLUP_WAIT_MS = 60_000  # the rollup starts at the same moment, every 10 minute
 # comes as, a multiple of it can miss its own boundary.
 #
 # An issue starts when it is first seen or comes back, whichever is later (GREATEST skips an empty regressed_at).
-# Nothing is compared for 24 hours, and then only hours that began at or after the start. One with no stored
-# count was quiet. With no such hour the baseline is NULL, and so is the comparison: the issue is skipped.
+# Only hours that began at or after the start are compared; one with no stored count was quiet. The issue is
+# skipped until both clock hours have a full past day, or a busy hour could be judged by its quiet neighbour alone.
+# The earlier one began up to 2 hours ago, so that is 25 to 26 hours after the start.
 SPIKES = f"""
 WITH recent AS (
     SELECT issue_id, count(*) AS events FROM events
@@ -45,7 +46,7 @@ CROSS JOIN LATERAL (
           WHERE past.hour >= began.start
           GROUP BY hours_back) medians) usual
 WHERE i.status = 'unresolved'
-  AND began.start <= COALESCE(%(now)s::timestamptz, now()) - interval '24 hours'
+  AND began.start <= date_trunc('hour', COALESCE(%(now)s::timestamptz, now()), 'UTC') - interval '25 hours'
   AND recent.events >= rule.spike_min_count
   AND recent.events >= rule.spike_multiplier * usual.baseline
 """

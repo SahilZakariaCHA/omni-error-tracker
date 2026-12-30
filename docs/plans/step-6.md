@@ -122,10 +122,10 @@ Both kinds are stored by **one SQL statement**, so both are judged by the same s
 
 **Spike check.** An issue spikes when its last 60 minutes hold at least `spike_min_count` events, and at least `spike_multiplier` times its baseline.
 
-- **Start point.** The later of `first_seen` and `regressed_at`. The check is skipped until 24 hours after it, so a regressed issue is treated like a new one.
+- **Start point.** The later of `first_seen` and `regressed_at`. The check is skipped until 25 to 26 hours after it (see "Two hours"), so a regressed issue is treated like a new one.
 - **Baseline.** The median count for the same UTC hour on up to 7 previous days, using only hours that began at or after the start point. Hours before it are left out, not counted as 0. After it, an hour with no stored count is a real quiet hour and counts as 0.
 - **Two hours.** The last 60 minutes usually span two clock hours, so both medians are computed and the **higher** is used. That avoids a false alert when a busy hour begins.
-- **No full hour to compare yet.** Just after 24 hours, there may be none. The issue is then skipped until the next run that has one.
+- **Both hours need a past day.** An issue is skipped until **every clock hour in the last 60 minutes has at least one full past day to compare**: until the earlier of the two hours began, yesterday, at or after the start point. That is 25 to 26 hours after it. With only one of the two, a busy hour would be judged by its quiet neighbour alone: an issue that began at 09:01, busy from 09:00 and quiet from 10:00 every day, would alert at 10:05 the next day. **Accepted:** a real spike in that time alerts only once both hours can be compared.
 - **Fresh counts.** The spike task runs the rollup first, so hours missed during an outage aren't mistaken for quiet ones. The two jobs start together every 10 minutes, so it **waits up to 60 seconds** for the rollup's lock, and then runs the rollup itself. The wait has its own limit, because the 30-second statement timeout would end it early. If it can't get the lock, it raises no alerts and logs `counts_not_ready`. If the rollup fails, it raises no alerts and logs `failed`. While it waits, it holds one of the `jobs` worker's two processes, so the other jobs may start up to a minute late.
 
 **Cleanup.** In this order, each batch in its own transaction with a lock timeout and a short pause:
@@ -361,8 +361,8 @@ In phases 5 and 6, **every test that expects no alert also has a matching issue 
   - **a steady issue 2 days old, at 30 events an hour, doesn't alert**;
   - **a steady issue 2 days after regressing doesn't alert**, though it was quiet while resolved;
   - each of those two does alert when its rate rises to 5 times;
-  - an issue with no full hour to compare yet is skipped;
-  - an issue just under and just over 24 hours old, and the same after a regression;
+  - an issue is skipped until both clock hours have a full past day: one microsecond too late and exactly in time, at 10:00, 10:20 and just before 11:00, and the same after a regression;
+  - a usual busy hour whose past day isn't a full one doesn't alert, and a real spike alerts at the first moment both hours can be compared;
   - **an alert with `created_at` 09:50 and `window_start` 09:00 gives no second alert at 15:10**, and does at 15:51;
   - a spike that starts at 09:50 and lasts 7 hours alerts twice with a 6-hour cooldown.
 - Commit: `feat: start spike baselines when an issue appears or comes back`.
@@ -531,7 +531,7 @@ Listed here only. They are made in phase 9c, once you approve.
 | 1 and 7 | The Celery worker becomes two services, `jobs` and `cleanup`. Beat stays its own service with exactly 1 task, stopped before its replacement starts, with no database access: its arrow goes only to Redis (D2) |
 | 3, connection budget | Replaced by the table in section 5: 73 steady and 140 with everything deploying, not about 40. `max_connections` of 200 and one service deployed at a time go to step 10 |
 | 4, schedules | The rollup catches up after an outage, up to 8 days (D3). The spike check waits for it (section 5). Exports wait 1 hour, and late rows get files of their own (D9) |
-| 4, spike rule | The baseline uses only days since the issue was first seen or last regressed; "days with no events count as 0" applies only after that. The 24-hour skip also follows a regression. The baseline is the higher of the two hours the window spans |
+| 4, spike rule | The baseline uses only days since the issue was first seen or last regressed; "days with no events count as 0" applies only after that. The 24-hour skip becomes 25 to 26 hours, until both hours have a past day, and also follows a regression. The baseline is the higher of the two hours the window spans |
 | 2, audit log outside the database | How the chain check treats orphan and repair files, and that every row older than 2 days must be in a file. How a restore is recorded, and which old files are then accepted |
 | 4, cooldown | It runs from the last unsuppressed alert's `created_at` (D6). Alerts look back 72 hours (D5). The global cap of 30 an hour belongs to sending, so it is in step 7 |
 | 2, `alert_rules` | One rule per scope, and three default rows (D4) |
