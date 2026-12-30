@@ -12,6 +12,13 @@ pytestmark = pytest.mark.django_db
 HOUR = "2026-12-21T10:00:00Z"
 
 
+@pytest.fixture(autouse=True)
+def no_default_rules() -> None:
+    """Migration 0004 adds three rules. Left here, a new rule could be refused as the second of its kind,
+    and a test for a bad threshold would pass without checking it."""
+    AlertRule.objects.all().delete()
+
+
 def a_count(**fields) -> IssueHourlyCount:
     values = {"hour": HOUR, "count": 1, **fields}
     if "issue" not in values:
@@ -83,6 +90,18 @@ def test_a_spike_rule_needs_both_thresholds(fields: dict) -> None:
 
 def test_a_complete_spike_rule_for_one_app() -> None:
     a_rule(kind="spike", app=an_app(), spike_multiplier=3, spike_min_count=10)
+
+
+@pytest.mark.parametrize("for_one_app", [False, True])
+def test_one_rule_per_kind_app_and_environment(for_one_app: bool) -> None:
+    app = an_app() if for_one_app else None
+    a_rule(app=app)
+    assert refused(lambda: a_rule(app=app))
+    assert refused(lambda: a_rule(app=app, enabled=False))
+    a_rule(app=app, kind="regression")
+    a_rule(app=app, environment="staging")
+    a_rule(app=None if for_one_app else an_app())  # an app's own rule stands beside the general one
+    a_rule(app=an_app("other-app"))
 
 
 def an_alert(**fields) -> AlertLog:

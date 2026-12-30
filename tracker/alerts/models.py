@@ -26,6 +26,11 @@ class AlertRule(models.Model):
     class Meta:
         db_table = "alert_rules"
         constraints = [
+            # One rule per scope, or the jobs couldn't tell which applies.
+            models.UniqueConstraint(fields=["kind", "environment"], condition=Q(app__isnull=True),
+                                    name="alert_rules_one_for_all_apps"),
+            models.UniqueConstraint(fields=["kind", "app", "environment"], condition=Q(app__isnull=False),
+                                    name="alert_rules_one_per_app"),
             models.CheckConstraint(condition=Q(kind__in=ALERT_KINDS), name="alert_rules_kind"),
             models.CheckConstraint(condition=Q(environment__in=ENVIRONMENTS), name="alert_rules_environment"),
             models.CheckConstraint(
