@@ -34,3 +34,15 @@ def unwrapped() -> None:
 def done() -> None:
     run(Job(task="probe.done", queue=PROBE_QUEUE, role="worker", lock=9002, interval=60, soft_limit=20, hard_limit=30),
         lambda: {"rows": 3})
+
+
+def _lose_the_session() -> dict[str, int]:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_terminate_backend(pg_backend_pid())")
+    return {}
+
+
+@app.task(name="probe.lost_session")
+def lost_session() -> None:
+    run(Job(task="probe.lost_session", queue=PROBE_QUEUE, role="worker", lock=9003, interval=60, soft_limit=20,
+            hard_limit=30), _lose_the_session)

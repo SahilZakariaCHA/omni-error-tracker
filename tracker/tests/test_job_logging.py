@@ -141,3 +141,14 @@ def test_a_message_that_expired_in_the_queue_is_logged(worker) -> None:
     log = worker.wait_for("job=probe.done")
     assert re.search(r"\[WARNING\] job=probe.database_error status=expired seconds=0.0$", log, re.MULTILINE)
     assert "status=failed" not in log
+
+
+def test_a_job_that_loses_its_database_session_fails_and_can_run_again(worker) -> None:
+    """Its lock goes with the session. A second run that found it held would log `skipped`."""
+    send("probe.lost_session")
+    send("probe.lost_session")
+    send("probe.done")
+    log = worker.wait_for("job=probe.done")
+    assert len(re.findall(r"\[ERROR\] job=probe.lost_session status=failed .* sqlstate=57P01 constraint=-$", log,
+                          re.MULTILINE)) == 2
+    assert "status=skipped" not in log
