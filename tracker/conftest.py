@@ -9,6 +9,8 @@
 """
 
 import os
+from collections.abc import Callable
+from importlib import import_module
 
 import psycopg
 import pytest
@@ -69,3 +71,26 @@ def django_db_setup(django_db_setup, django_db_blocker):
     with connect("postgres", admin=True) as admin:
         admin.execute(sql.SQL("ALTER DATABASE {} OWNER TO {}").format(
             sql.Identifier(name), sql.Identifier(roles["owner"])))
+
+
+@pytest.fixture
+def default_rules() -> Callable[[], None]:
+    """The three default alert rules, put back with their migration's own SQL, and nothing else beside them.
+
+    A test that really commits ends with alert_rules emptied, and Django doesn't restore a migration's rows.
+    Every test that needs rules uses this, or a "no alert" test could pass because there are none.
+    """
+    from django.db import connection
+
+    from alerts.models import AlertRule
+
+    migration = import_module("alerts.migrations.0004_default_rules")
+
+    def put_back() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute(migration.DEFAULT_RULES)
+        found = sorted(AlertRule.objects.values_list("kind", "app", "environment", "enabled"))
+        assert found == [(kind, None, "production", True) for kind in ("new_issue", "regression", "spike")]
+
+    put_back()
+    return put_back
