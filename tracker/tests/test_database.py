@@ -60,13 +60,14 @@ def test_the_receiver_uses_its_own_timeout_setting(settings) -> None:
 
 
 @pytest.mark.django_db(transaction=True, available_apps=COMMITTING_APPS)
-def test_the_timeout_ends_with_the_transaction() -> None:
+def test_the_timeout_lasts_for_the_helpers_own_transaction() -> None:
+    """No outer transaction here, as in production. Without the helper's own, the timeout would end at once."""
     with connection.cursor() as cursor:
         before = current_timeout_ms(cursor)
         cursor.execute(f"SET ROLE {connection.ops.quote_name(ROLES['worker'])}")
         try:
-            with role_cursor("worker", timeout_ms=TIMEOUT_MS):
-                pass
+            with role_cursor("worker", timeout_ms=TIMEOUT_MS) as inside:
+                assert current_timeout_ms(inside) == TIMEOUT_MS
             assert current_timeout_ms(cursor) == before != TIMEOUT_MS
         finally:
             cursor.execute("RESET ROLE")
