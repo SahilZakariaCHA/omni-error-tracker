@@ -20,6 +20,7 @@ FORMAT = "%(asctime)s [%(process)d] [%(levelname)s] %(message)s"
 # and what config.database.describe makes of an error.
 RUN = "job=%s status=%s seconds=%.1f%s"
 FAILURE = "job=%s status=failed seconds=%.1f error=%s"
+NOT_SENT = "job=%s status=not_sent error=%s"
 WITHHELD = "celery %s: details withheld (%s)"
 
 
@@ -33,7 +34,7 @@ def _error_class(record: logging.LogRecord) -> str:
 
 def withhold(record: logging.LogRecord) -> logging.LogRecord:
     """A filter for the handler, where every logger's lines arrive, so no logger can be missed."""
-    if record.name == LOGGER.name and record.msg in (RUN, FAILURE):
+    if record.name == LOGGER.name and record.msg in (RUN, FAILURE, NOT_SENT):
         return record
     return logging.makeLogRecord({
         "name": record.name, "levelno": record.levelno, "levelname": record.levelname, "created": record.created,
@@ -66,6 +67,11 @@ def log_run(level: int, job: str, status: str, seconds: float, counts: Mapping[s
 def log_failure(job: str, seconds: float, description: str) -> None:
     """The line of a run that failed. The description comes from config.database.describe."""
     LOGGER.error(FAILURE, job, seconds, description)
+
+
+def log_not_sent(job: str, error: BaseException) -> None:
+    """Beat's line for a job whose message it couldn't send. The caller checks that the name is ours."""
+    LOGGER.error(NOT_SENT, job, type(error).__name__)
 
 
 @task_revoked.connect

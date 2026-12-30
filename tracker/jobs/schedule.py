@@ -9,11 +9,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from celery import Celery
+from celery.beat import PersistentScheduler, ScheduleEntry
 from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 
 from config.broker import celery_settings, check_broker, refuse_celery_variables
-from jobs import logs  # noqa: F401  (connects the logging setup)
+from jobs import logs  # also connects the logging setup
 
 MINUTE = 60
 DAY = 24 * 60 * MINUTE
@@ -52,6 +53,25 @@ CLEANUP = Job(task="jobs.cleanup", queue="cleanup", role="cleanup", lock=5, inte
               at=crontab(hour=3, minute=15),
               soft_limit=35 * MINUTE, hard_limit=40 * MINUTE)
 JOBS = (ROLLUP, ALERT_CHECK, SPIKE_CHECK, AUDIT_EXPORT, CLEANUP)
+JOB_NAMES = frozenset(job.task for job in JOBS)
+
+
+class NamingScheduler(PersistentScheduler):
+    """Beat's scheduler, but its line for a job it couldn't send names the job.
+
+    Beat keeps its entries in a file, so one could hold any text. Only a name from JOBS is logged; for
+    any other entry Celery writes its own line, and the text is withheld.
+    """
+
+    def apply_entry(self, entry: ScheduleEntry, producer: Any = None) -> None:
+        if entry.task not in JOB_NAMES:
+            super().apply_entry(entry, producer=producer)
+            return
+        try:
+            self.apply_async(entry, producer=producer, advance=False)
+        except Exception as error:  # noqa: BLE001 - as Celery's own: one bad send must not end beat
+            # Celery wraps the error in one of its own. The one underneath says what went wrong.
+            logs.log_not_sent(entry.task, error.__context__ or error)
 
 
 def _broker() -> tuple[str, dict[str, Any] | None]:
@@ -64,4 +84,5 @@ def _broker() -> tuple[str, dict[str, Any] | None]:
 refuse_celery_variables(os.environ)
 # No fixups: Celery's Django one would load the settings if DJANGO_SETTINGS_MODULE is set.
 app = Celery("beat", fixups=[], set_as_current=False)
-app.conf.update(celery_settings(*_broker()), beat_schedule={job.task: job.entry() for job in JOBS})
+app.conf.update(celery_settings(*_broker()), beat_schedule={job.task: job.entry() for job in JOBS},
+                beat_scheduler=NamingScheduler)

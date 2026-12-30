@@ -73,6 +73,42 @@ def test_every_logger_keeps_only_the_level_and_error_class(module: str, environm
     assert len(lines) >= 2 * len(names) + 2
 
 
+# Beat's own service, as its command builds it, with entries it can't send. The first fails for real, with
+# nothing listening at the broker's address. The others fail with an error that quotes a planted value.
+FAIL_TO_SEND = f"""
+from celery.beat import Service
+from jobs.schedule import app
+app.log.setup(loglevel="WARNING", redirect_stdouts=True)
+scheduler = Service(app, scheduler_cls=app.conf.beat_scheduler, schedule_filename="%s").get_scheduler()
+rollup = scheduler.schedule["jobs.rollup"]
+with app.connection_for_write("redis://127.0.0.1:1/14") as nowhere:
+    scheduler.apply_entry(rollup, producer=scheduler.Producer(nowhere, auto_declare=False))
+
+class Refusing:
+    def __getattr__(self, name):
+        raise ConnectionError("{PLANTED}")
+
+scheduler.apply_entry(scheduler.schedule["jobs.cleanup"], producer=Refusing())
+foreign = dict(schedule=60, args=(), kwargs=dict(), options=dict(), app=app)
+scheduler.apply_entry(scheduler.Entry(name="{PLANTED}", task="{PLANTED}", **foreign), producer=Refusing())
+scheduler.apply_entry(scheduler.Entry(name="jobs.rollup", task="{PLANTED}", **foreign), producer=Refusing())
+scheduler.close()
+"""
+
+
+def test_beat_names_a_job_it_could_not_send_only_if_it_is_scheduled_here(tmp_path) -> None:
+    """Beat keeps its schedule in a file, so an entry isn't always one of ours."""
+    result = run("-c", FAIL_TO_SEND % (tmp_path / "beat"), environment=beat_environment())
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert PLANTED not in result.stdout + result.stderr
+    lines = result.stderr.splitlines()
+    assert len(lines) == 4, result.stderr
+    assert re.fullmatch(r"\S+ \S+ \[\d+\] \[ERROR\] job=jobs.rollup status=not_sent error=OperationalError", lines[0])
+    assert re.fullmatch(r"\S+ \S+ \[\d+\] \[ERROR\] job=jobs.cleanup status=not_sent error=ConnectionError", lines[1])
+    for line in lines[2:]:
+        assert re.fullmatch(withheld("error", "SchedulingError"), line)
+
+
 class Worker:
     """A real worker on the probe queue, logged in as tracker_worker."""
 
