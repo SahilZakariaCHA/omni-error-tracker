@@ -7,6 +7,7 @@ from celery.beat import Scheduler
 
 from jobs.celery_app import app as worker_app
 from jobs.schedule import app as beat_app
+from tests.helpers import ROLES
 from tests.jobs_support import beat_environment, broker, run, worker_environment
 from tests.live_receiver import SilentDatabase
 
@@ -221,6 +222,46 @@ def test_both_refuse_an_unchecked_broker_url(code: str, environment) -> None:
     result = run("-c", code, environment=environment(JOBS_BROKER_URL="redis://cache.internal.example.com:6379/1"))
     assert result.returncode != 0
     assert "JOBS_BROKER_URL must use rediss://" in result.stderr
+
+
+def worker_command(*options: str) -> list[str]:
+    return ["-m", "celery", "--quiet", "-A", "jobs.celery_app", "worker", "-c", "1", *options]
+
+
+@pytest.mark.parametrize(("login", "options"), [
+    ("worker", []),  # Celery's default queue, which nothing sends to: the worker would sit idle for ever
+    ("cleanup", []),
+    ("worker", ["-Q", "cleanup"]),
+    ("cleanup", ["-Q", "jobs"]),
+    ("worker", ["-Q", "jobs,cleanup"]),
+    ("worker", ["-Q", "jobs,celery"]),
+    ("worker", ["-Q", "jobs", "-X", "jobs"]),
+    ("worker", ["-Q", "Fake-Patient-Zebra-1234"]),
+    ("owner", ["-Q", "jobs"]),
+    ("receiver", ["-Q", "cleanup"]),
+])
+def test_a_worker_refuses_any_queue_but_its_roles_own(login: str, options: list[str]) -> None:
+    result = run(*worker_command(*options), environment=worker_environment(TRACKER_DB_USER=ROLES[login]))
+    assert result.returncode not in (0, None)
+    output = result.stdout + result.stderr
+    assert "must read exactly one queue" in output
+    assert "Zebra" not in output
+    assert "Traceback" not in output
+
+
+# Builds the worker as its command does, up to the point where it would connect.
+BUILD_WORKER = """
+import sys
+from jobs.celery_app import app
+app.Worker(queues=[sys.argv[1]], concurrency=1, quiet=True)
+sys.__stdout__.write(",".join(app.amqp.queues.consume_from))
+"""
+
+
+@pytest.mark.parametrize(("login", "queue"), [("worker", "jobs"), ("cleanup", "cleanup")])
+def test_a_worker_accepts_its_roles_own_queue(login: str, queue: str) -> None:
+    result = run("-c", BUILD_WORKER, queue, environment=worker_environment(TRACKER_DB_USER=ROLES[login]))
+    assert (result.returncode, result.stdout) == (0, queue), result.stderr[-2000:]
 
 
 SEND = "from jobs.%s import app; app.send_task('probe.never_run', queue='probe', retry=False)"

@@ -17,7 +17,8 @@ WORKER_ENVIRONMENT = {"DJANGO_SETTINGS_MODULE": "config.settings.jobs", "TRACKER
                       "TRACKER_DB_PASSWORD": "local-only-worker"}
 
 # For tests/job_probe.py, which only a worker loads: its tasks must not join the real ones here.
-PROBE_QUEUE = "probe"
+# The real queue's name, because a worker logged in as tracker_worker may read no other.
+PROBE_QUEUE = "jobs"
 PLANTED = "Fake-Patient-Zebra-1234"
 
 
